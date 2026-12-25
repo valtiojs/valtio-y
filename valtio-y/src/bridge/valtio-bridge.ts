@@ -100,8 +100,10 @@ function validateNewItem(
   value: unknown,
   previous: unknown,
 ): void {
-  // Moving items around writes the ones that are already shared, and those are known to be valid.
-  if (coordinator.state.valtioProxyToYType.has(value as object)) return;
+  // Moving items around writes the ones that the list already holds, and those are known to be
+  // valid. An item from elsewhere is checked, because this list could be somewhere inside it.
+  const yValue = coordinator.state.valtioProxyToYType.get(value as object);
+  if (yValue?.parent === yArray) return;
   try {
     validateDeepForSharedState(value === undefined ? null : value);
   } catch (err) {

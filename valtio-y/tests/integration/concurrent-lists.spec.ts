@@ -261,6 +261,24 @@ describe("An insert with an invalid item", () => {
     expect(() => alice.state.list.unshift(invalid)).toThrow();
     expect(await syncAll()).toBe("bcd");
   });
+
+  it("rejects an item that would contain itself", async () => {
+    const { alice, syncAll } = createPair("ab");
+    const list = alice.state.list as (Item & { children?: Item[] })[];
+    list[0]!.children = [];
+    await waitMicrotask();
+    const [a, b] = list;
+
+    b!.note = "same tick";
+    expect(() => a!.children!.push(a!)).toThrow();
+    a!.children!.push(b!);
+    await syncAll();
+
+    expect(alice.yList().toJSON()).toEqual([
+      { id: "a", children: [{ id: "b", note: "same tick" }] },
+      { id: "b", note: "same tick" },
+    ]);
+  });
 });
 
 describe("Any sequence of changes", () => {
