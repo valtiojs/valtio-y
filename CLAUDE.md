@@ -266,10 +266,10 @@ This project uses **Changesets** to manage versioning and releases, providing ex
 
 3. **Version PR created** - When merged to main, the Release workflow automatically creates/updates a "Version Packages" PR with:
 
-   - Runs: `bun run version` → `changeset version && bun update`
+   - Runs: `bun run version` → `changeset version && bun install --lockfile-only`
    - Updates package.json versions and CHANGELOG.md files
-   - **Bun workaround**: `bun update` fixes the lockfile to resolve `workspace:*` references
-   - Version PR is ready for review
+   - **Bun workaround**: Changesets does not know Bun's lockfile, so `bun install --lockfile-only` writes the new versions into it
+   - **Close and reopen the PR to start its checks.** GitHub runs no workflows for a PR that a workflow opened or updated, and `main` requires them
 
 4. **Merge to publish** - When you merge the Version Packages PR:
    - The workflow runs all quality checks (typecheck, lint, test, build)
@@ -339,8 +339,8 @@ To make a new package publishable:
 **Technical details:**
 
 - **Root scripts**:
-  - `version`: `changeset version && bun update` (updates versions + fixes Bun lockfile)
-- **Bun workaround**: `bun update` after `changeset version` is required because changesets doesn't natively support Bun workspaces. This resolves `workspace:*` references in the lockfile.
+  - `version`: `changeset version && bun install --lockfile-only` (updates versions + Bun lockfile)
+- **Bun workaround**: `bun install --lockfile-only` after `changeset version` is required because changesets doesn't natively support Bun workspaces. Do not use `bun update` for this: it also upgrades all dependencies, and CI then rejects the lockfile.
 - **Publishing**: Changesets automatically handles publishing and git tagging when the version PR is merged. It only publishes packages that have changesets and are not marked as `private: true`.
 
 **Version bumping rules:**
