@@ -7,6 +7,9 @@ import {
 } from "../scheduling/write-scheduler";
 import { applyMapDeletes, applyMapSets } from "../scheduling/map-apply";
 import { applyArrayChanges } from "../scheduling/array-apply";
+import { bindControllers } from "../scheduling/bind-controllers";
+import { repeatLateEdits } from "../scheduling/late-edits";
+import { releaseRemoved } from "../scheduling/release-removed";
 import {
   reconcileValtioArray,
   reconcileValtioMap,
@@ -48,16 +51,28 @@ export class ValtioYjsCoordinator {
     // Wire up apply functions with proper dependencies via closures
     // This eliminates the need for setter injection
     const applyFunctions: ApplyFunctions = {
-      applyArrayChanges: (changes, queue, withLock) => {
-        applyArrayChanges(this, changes, queue, withLock);
+      repeatLateEdits: () => {
+        repeatLateEdits(this);
+      },
+
+      applyArrayChanges: (changes, newTypes, queue, withLock) => {
+        applyArrayChanges(this, changes, newTypes, queue, withLock);
       },
 
       applyMapDeletes: (deletes) => {
         applyMapDeletes(deletes, this.logger);
       },
 
-      applyMapSets: (sets, queue, withLock) => {
-        applyMapSets(sets, queue, this, withLock);
+      applyMapSets: (sets, newTypes, queue, withLock) => {
+        applyMapSets(sets, newTypes, queue, this, withLock);
+      },
+
+      bindControllers: (newTypes, queue, withLock) => {
+        bindControllers(this, newTypes, queue, withLock);
+      },
+
+      releaseRemoved: () => {
+        releaseRemoved(this);
       },
 
       withReconcilingLock: (fn) => {
@@ -97,17 +112,20 @@ export class ValtioYjsCoordinator {
 
   // ===== Public API - Delegates to Scheduler =====
 
-  enqueueMapSet(
-    yMap: Y.Map<unknown>,
-    key: string,
-    value: unknown,
-    postUpgrade?: (yValue: unknown) => void,
-  ): void {
-    this.scheduler.enqueueMapSet(yMap, key, value, postUpgrade);
+  enqueueMapSet(yMap: Y.Map<unknown>, key: string, value: unknown): void {
+    this.scheduler.enqueueMapSet(yMap, key, value);
   }
 
   enqueueMapDelete(yMap: Y.Map<unknown>, key: string): void {
     this.scheduler.enqueueMapDelete(yMap, key);
+  }
+
+  hasPendingChanges(): boolean {
+    return this.scheduler.hasPendingChanges();
+  }
+
+  hasPendingMapChange(yMap: Y.Map<unknown>, key: string): boolean {
+    return this.scheduler.hasPendingMapChange(yMap, key);
   }
 
   enqueueArrayChange(

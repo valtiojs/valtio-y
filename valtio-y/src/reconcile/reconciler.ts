@@ -6,7 +6,7 @@ import {
 } from "../bridge/valtio-bridge";
 import type { ValtioYjsCoordinator } from "../core/coordinator";
 import { isYSharedContainer, isYArray, isYMap } from "../core/guards";
-import { yTypeToJSON } from "../core/types";
+import { isInDocument, yTypeToJSON } from "../core/types";
 import { ValtioYReconciliationError } from "../core/errors";
 import { unwrapProxy } from "../utils/unwrap-proxy";
 
@@ -42,6 +42,7 @@ export function reconcileValtioMap(
     coordinator.logger.debug("reconcileValtioMap skipped (no proxy)");
     return;
   }
+  if (!isInDocument(yMap)) return;
 
   withReconcilingLock(() => {
     try {
@@ -55,6 +56,9 @@ export function reconcileValtioMap(
       const allKeys = new Set<string>([...yKeys, ...valtioKeys]);
 
       for (const key of allKeys) {
+        // A local change that is not written yet must not be overwritten.
+        if (coordinator.hasPendingMapChange(yMap, key)) continue;
+
         const inY = yKeys.has(key);
         const inValtio = valtioKeys.has(key);
 
@@ -143,14 +147,15 @@ export function reconcileValtioMap(
 }
 
 /**
- * A list with local changes that are not written yet must not be overwritten. Writing them merges
- * both sides and brings the list up to date afterwards.
+ * Whether the local list has to follow the document. It must not be overwritten while it has changes
+ * that are not written yet: writing them merges both sides and brings the list up to date. And a
+ * list that was removed keeps its items, because the app can still put it back.
  */
-function hasUnwrittenChanges(
+function followsDocument(
   coordinator: ValtioYjsCoordinator,
   yArray: Y.Array<unknown>,
 ): boolean {
-  return coordinator.getPendingArrayChange(yArray) !== undefined;
+  return isInDocument(yArray) && !coordinator.getPendingArrayChange(yArray);
 }
 
 /**
@@ -169,7 +174,7 @@ export function reconcileValtioArray(
   const valtioProxy = getValtioProxyForYType(coordinator, yArray) as
     | unknown[]
     | undefined;
-  if (!valtioProxy || hasUnwrittenChanges(coordinator, yArray)) return;
+  if (!valtioProxy || !followsDocument(coordinator, yArray)) return;
 
   withReconcilingLock(() => {
     try {

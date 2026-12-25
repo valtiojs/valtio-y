@@ -47,7 +47,7 @@ Public API (bridge)  Controller Proxy Layer (how)   Synchronization Layer       
 
 - `WriteScheduler` (within coordinator):
   - Coalesces direct-child ops from all controller proxies, flushes once per microtask.
-  - Applies deterministic map/array writes in a single transaction, then performs eager upgrades under the lock.
+  - Applies deterministic map/array writes in a single transaction. Before it ends, new and moved objects are connected with the Y types that were created for them.
   - For arrays it only remembers what the list held before the first change. When it writes, it compares that with the current list and touches only the items that were added or removed.
 
 - `getOrCreateValtioProxy` (router) (`valtio-y/src/bridge/valtio-bridge.ts`):
@@ -59,7 +59,7 @@ Public API (bridge)  Controller Proxy Layer (how)   Synchronization Layer       
   - Responsibilities:
     1) Intercept local edits and enqueue only direct-child ops into the coordinator's Write Scheduler (no deep routing).
     2) Lazily materialize nested controller proxies via `getOrCreateValtioProxy` when accessing properties that are Yjs shared types.
-    3) Eagerly upgrade assigned plain objects/arrays: on write, convert to Y types and, after the scheduler's transaction, replace the plain value with a live controller proxy under the reconciliation lock.
+    3) Copy assigned plain objects/arrays into controller proxies right away, so that references to them stay valid. Their Y types are created when the scheduler writes them.
 
 - Synchronizer (`setupSyncListener`) (`valtio-y/src/synchronizer.ts`):
   - Listens via `yRoot.observeDeep`.

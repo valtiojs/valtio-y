@@ -47,14 +47,21 @@
 - Rationale: Prevents cross-instance interference, simplifies tests, and makes lifecycle management explicit (`dispose`).
 - Consequence: Controller proxies are only reachable through WeakMaps. A list of their subscriptions would keep every object in memory that was ever part of the state, so `dispose` sets a flag that each controller checks instead of unsubscribing them one by one.
 
-## 5) Eager Upgrade on Local Writes vs Parent-Level Nested Routing
+## 5) Assigned Objects: Controller Proxies Right Away vs After the Write
 
-- Problem: Assigning a plain object/array to a controller proxy creates a period where the Valtio tree contains plain values while the Y tree expects live controller proxies. Subsequent nested edits would surface as deeper paths on the parent, tempting parent listeners to route and mutate grandchildren, violating encapsulation and not scaling with depth.
+- Problem: An assigned plain object has no Y type until the scheduler writes it at the end of the microtask. If the Valtio tree held the plain value until then, nested edits would surface as deeper paths on the parent. And a reference taken in that window, as in `state.items[key] = {}; const entry = state.items[key]`, would go dead when the value is replaced by its controller proxy: every later change made through it is silently lost.
 - Options:
-  - Parent-level nested routing: detect `path.length > 1` in parent subscriptions and manually forward to child Y types.
-  - Eager upgrade: on write, convert plain values to Y types and immediately replace them with controller proxies under a reconciliation lock.
-- Decision: Eager upgrade on write.
-- Rationale: Restores encapsulation (parents only handle direct children), scales recursively (children handle their own edits), and eliminates brittle, leaky abstractions.
+  - Parent-level nested routing: detect `path.length > 1` in parent subscriptions and manually forward to child Y types. Parents then change grandchildren, which violates encapsulation and does not scale with depth.
+  - Replace the plain values after the write. Simple, but references taken before that go dead.
+  - Write at once instead of batching. References stay valid, but every change becomes a transaction and a network message of its own.
+  - Copy the assigned object into controller proxies right away, and connect these with their Y types when they are written.
+- Decision: Controller proxies right away (`copyIntoState`), connected during the write (`bindControllers`).
+- Rationale: References stay valid and writes stay batched. Parents only handle direct children, at any depth.
+- Consequences:
+  - A controller proxy can change its Y type. Yjs cannot move a type, so moving an object deletes it in one place and creates it again in another. The controller proxy is then connected with the new Y type, so references survive moves as well. If the object's own Y type is still in the document, it was copied, and the copy gets a controller proxy of its own.
+  - An object listens to its children. After `state.user = { ...state.user, name }`, these belong to the new object, but they would still notify the old one of every change, and keep it in memory. So the subscription of the old one ends after the write (`releaseRemoved`). If the app puts it back later, it is connected again (`reconnect`).
+  - The assigned object is left alone. It belongs to the app, which can assign the same defaults many times or pass a frozen snapshot. What the app still changes in it during the same tick, as in `state.todos.push(todo); todo.tags.push("new")`, is repeated on the state before the write (`repeatLateEdits`).
+  - `const entry = (state.items[key] = {})` gives the app its own object, not the one in the state. That is how assignments work in JavaScript.
 
 ## 6) Per-Controller vs Centralized Batching
 
@@ -63,14 +70,14 @@
   - Per-controller-proxy batching: simpler but still allows competing transactions in the same tick.
   - Centralized batching: one scheduler per coordinator flushes once per microtask.
 - Decision: Centralized batching via `WriteScheduler` (owned by `ValtioYjsCoordinator`).
-- Rationale: Guarantees a single transaction per tick, deterministic ordering (arrays → map deletes → map sets), coalesces duplicate writes, and runs all eager upgrades post-transaction under the reconciliation lock.
+- Rationale: Guarantees a single transaction per tick, deterministic ordering (arrays → map deletes → map sets), coalesces duplicate writes, and connects new objects with their controller proxies before anyone else sees the transaction.
 
 ## 7) Why a Reconciliation Lock when Yjs already does CRDTs?
 
 - Problem: Yjs reconciles concurrent edits in the Y document, but our bridge must mirror Y → Valtio and translate Valtio → Y. Without a guard, inbound structural writes to the Valtio proxy would be observed by controller proxies and reflected back into Y, causing loops and redundant transactions.
 - Options:
   - Rely solely on Yjs origin checks: prevents the synchronizer from acting on our own Y transactions, but does not stop controller-proxy listeners from creating new Y transactions in response to reconciler writes.
-  - Add a reconciliation lock at the Valtio layer: mark a critical section so controller-proxy subscriptions no-op while the reconciler (or post-transaction eager upgrades) mutate the proxy.
+  - Add a reconciliation lock at the Valtio layer: mark a critical section so controller-proxy subscriptions no-op while the reconciler mutates the proxy.
 - Decision: Use a reconciliation lock (`withReconcilingLock`).
 - Rationale: Separates responsibilities and keeps flows one-way during inbound updates. The origin guard stops Yjs-level echo; the lock stops Valtio-level reflection. Together they avoid feedback loops, reduce redundant writes/relay traffic, and ensure deterministic, cheap reconciliation.
 

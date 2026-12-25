@@ -231,9 +231,13 @@ state.settings = { theme: "dark" };
 
 // Access anywhere (event handlers, timers, async functions)
 state.count++;
+
+// Keep an object and go on using it, also after an await
+const user = state.user;
+user.avatar = await loadAvatar();
 ```
 
-**→ See [Basic Operations](./guides/basic-operations.md) for arrays, objects, and nested structures**
+**→ See [Basic Operations](./guides/basic-operations.md) for arrays, objects, nested structures, and [keeping references](./guides/basic-operations.md#keeping-references)**
 
 ### Undo/Redo
 
@@ -325,6 +329,7 @@ valtio-y currently focuses on collaborative data structures like maps, arrays, a
 - Use `undefined` values (use `null` or delete the property)
 - Store functions or class instances (not serializable)
 - Create sparse arrays (use `push(null)` instead of extending `array.length`)
+- Go on changing an object that you assigned (read it back from the state)
 
 **→ See [Performance Guide](./guides/performance-guide.md) for advanced patterns like concurrent list reordering with fractional indexing**
 
