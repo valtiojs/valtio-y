@@ -301,7 +301,7 @@ export function createYjsProxy<T extends object>(
     // Dispose function that cleans up both sync and undo manager
     const disposeWithUndo = () => {
       disposeSync();
-      coordinator.disposeAll();
+      coordinator.dispose();
       cleanup();
     };
 
@@ -333,7 +333,7 @@ export function createYjsProxy<T extends object>(
   // 5. Return the proxy, dispose, and bootstrap function (without undo).
   const dispose = () => {
     disposeSync();
-    coordinator.disposeAll();
+    coordinator.dispose();
   };
 
   return { proxy: stateProxy as T, dispose, bootstrap };

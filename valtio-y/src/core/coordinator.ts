@@ -1,8 +1,5 @@
 import * as Y from "yjs";
-import {
-  SynchronizationState,
-  type AnySharedType,
-} from "./synchronization-state";
+import { SynchronizationState } from "./synchronization-state";
 import { createLogger, type Logger, type LogLevel } from "./logger";
 import {
   WriteScheduler,
@@ -126,22 +123,9 @@ export class ValtioYjsCoordinator {
     return this.scheduler.getPendingArrayChange(yArray);
   }
 
-  // ===== State Management Delegation =====
-
-  registerSubscription(yType: AnySharedType, unsubscribe: () => void): void {
-    this.state.registerSubscription(yType, unsubscribe);
-  }
-
-  unregisterSubscription(yType: AnySharedType): void {
-    this.state.unregisterSubscription(yType);
-  }
-
-  registerDisposable(dispose: () => void): void {
-    this.state.registerDisposable(dispose);
-  }
-
-  disposeAll(): void {
-    this.state.disposeAll();
+  /** Stops writing local changes to the document. */
+  dispose(): void {
+    this.state.isDisposed = true;
   }
 
   // ===== Sync Pass Helpers =====

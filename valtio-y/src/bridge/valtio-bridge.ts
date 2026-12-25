@@ -53,11 +53,12 @@ function attachValtioArraySubscription(
   coordinator: ValtioYjsCoordinator,
   yArray: Y.Array<unknown>,
   arrProxy: unknown[],
-): () => void {
-  const unsubscribe = subscribe(
+): void {
+  subscribe(
     arrProxy,
     (ops: unknown[]) => {
-      if (coordinator.state.isReconciling) return;
+      const { isReconciling, isDisposed } = coordinator.state;
+      if (isReconciling || isDisposed) return;
 
       coordinator.logger.debug("[controller][array] ops", () =>
         safeStringify(ops),
@@ -89,7 +90,6 @@ function attachValtioArraySubscription(
     },
     true,
   );
-  return unsubscribe;
 }
 
 function validateNewItem(
@@ -126,11 +126,12 @@ function attachValtioMapSubscription(
   yMap: Y.Map<unknown>,
   objProxy: Record<string, unknown>,
   doc: Y.Doc,
-): () => void {
-  const unsubscribe = subscribe(
+): void {
+  subscribe(
     objProxy,
     (ops: unknown[]) => {
-      if (coordinator.state.isReconciling) return;
+      const { isReconciling, isDisposed } = coordinator.state;
+      if (isReconciling || isDisposed) return;
 
       // Filter out operations on internal properties
       // 1. Filter out nested Y.js internal property changes (path.length > 1)
@@ -185,7 +186,6 @@ function attachValtioMapSubscription(
     },
     true,
   );
-  return unsubscribe;
 }
 
 // Helper: Process Y.Map entries and convert them for the initial proxy
@@ -228,13 +228,7 @@ function getOrCreateValtioProxyForYMap(
   coordinator.state.yTypeToWrittenItem.delete(yMap);
   coordinator.state.valtioProxyToYType.set(objProxy, yMap);
 
-  const unsubscribe = attachValtioMapSubscription(
-    coordinator,
-    yMap,
-    objProxy,
-    doc,
-  );
-  coordinator.registerSubscription(yMap, unsubscribe);
+  attachValtioMapSubscription(coordinator, yMap, objProxy, doc);
 
   return objProxy;
 }
@@ -272,12 +266,8 @@ function getOrCreateValtioProxyForYArray(
   coordinator.state.yTypeToValtioProxy.set(yArray, arrProxy);
   coordinator.state.yTypeToWrittenItem.delete(yArray);
   coordinator.state.valtioProxyToYType.set(arrProxy, yArray);
-  const unsubscribe = attachValtioArraySubscription(
-    coordinator,
-    yArray,
-    arrProxy,
-  );
-  coordinator.registerSubscription(yArray, unsubscribe);
+  attachValtioArraySubscription(coordinator, yArray, arrProxy);
+
   return arrProxy;
 }
 

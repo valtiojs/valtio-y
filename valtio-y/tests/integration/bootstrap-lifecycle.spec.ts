@@ -275,5 +275,25 @@ describe("Bootstrap & Lifecycle", () => {
       // Idempotent
       expect(() => dispose()).not.toThrow();
     });
+
+    it("stops syncing nested objects and lists too", async () => {
+      const doc = new Y.Doc();
+      const { proxy, dispose } = createYjsProxy<{
+        user: { name: string; tags: string[] };
+      }>(doc, { getRoot: (d) => d.getMap("root") });
+      proxy.user = { name: "Ann", tags: ["a"] };
+      await Promise.resolve();
+      const { user } = proxy;
+
+      dispose();
+      user.name = "Bob";
+      user.tags.push("b");
+      await Promise.resolve();
+
+      expect(user).toEqual({ name: "Bob", tags: ["a", "b"] });
+      expect(doc.getMap("root").toJSON()).toEqual({
+        user: { name: "Ann", tags: ["a"] },
+      });
+    });
   });
 });

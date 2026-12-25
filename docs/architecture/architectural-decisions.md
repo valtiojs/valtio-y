@@ -41,10 +41,11 @@
 
 ## 4) Encapsulated State vs Global Module State
 
-- Problem: Where to store instance-scoped caches and disposers.
+- Problem: Where to store instance-scoped caches and flags.
 - Options: Module-level globals vs per-instance state management.
 - Decision: Encapsulate in `SynchronizationState` (owned by `ValtioYjsCoordinator`).
-- Rationale: Prevents cross-instance interference, simplifies tests, and makes lifecycle management explicit (`disposeAll`).
+- Rationale: Prevents cross-instance interference, simplifies tests, and makes lifecycle management explicit (`dispose`).
+- Consequence: Controller proxies are only reachable through WeakMaps. A list of their subscriptions would keep every object in memory that was ever part of the state, so `dispose` sets a flag that each controller checks instead of unsubscribing them one by one.
 
 ## 5) Eager Upgrade on Local Writes vs Parent-Level Nested Routing
 

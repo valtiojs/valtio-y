@@ -9,7 +9,10 @@ export default defineConfig({
   plugins: [react()],
   test: {
     browser: {
-      provider: playwright(),
+      // The memory tests check that objects are garbage collected.
+      provider: playwright({
+        launchOptions: { args: ["--js-flags=--expose-gc"] },
+      }),
       enabled: true,
       headless: true,
       instances: [{ browser: "chromium" }],

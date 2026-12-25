@@ -277,100 +277,6 @@ describe("ValtioYjsCoordinator", () => {
     });
   });
 
-  describe("Subscription Management", () => {
-    it("registerSubscription stores unsubscribe function", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-      const yMap = new Y.Map();
-      const unsub = vi.fn();
-
-      coordinator.registerSubscription(yMap, unsub);
-
-      expect(coordinator.state.yTypeToUnsubscribe.get(yMap)).toBe(unsub);
-    });
-
-    it("registerSubscription calls existing unsubscribe if replacing", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-      const yMap = new Y.Map();
-      const oldUnsub = vi.fn();
-      const newUnsub = vi.fn();
-
-      coordinator.registerSubscription(yMap, oldUnsub);
-      coordinator.registerSubscription(yMap, newUnsub);
-
-      expect(oldUnsub).toHaveBeenCalledOnce();
-      expect(coordinator.state.yTypeToUnsubscribe.get(yMap)).toBe(newUnsub);
-    });
-
-    it("disposeAll calls all registered unsubscribers", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-      const yMap1 = new Y.Map();
-      const yMap2 = new Y.Map();
-      const unsub1 = vi.fn();
-      const unsub2 = vi.fn();
-
-      coordinator.registerSubscription(yMap1, unsub1);
-      coordinator.registerSubscription(yMap2, unsub2);
-
-      coordinator.disposeAll();
-
-      expect(unsub1).toHaveBeenCalledOnce();
-      expect(unsub2).toHaveBeenCalledOnce();
-    });
-
-    it("disposeAll clears all unsubscribers after calling them", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-      const yMap = new Y.Map();
-      const unsub = vi.fn();
-
-      coordinator.registerSubscription(yMap, unsub);
-      coordinator.disposeAll();
-
-      // Calling disposeAll again shouldn't call unsub again
-      coordinator.disposeAll();
-      expect(unsub).toHaveBeenCalledOnce();
-    });
-
-    it("disposeAll handles errors in unsubscribe functions gracefully", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-      const yMap1 = new Y.Map();
-      const yMap2 = new Y.Map();
-      const throwingUnsub = vi.fn(() => {
-        throw new Error("unsub error");
-      });
-      const normalUnsub = vi.fn();
-
-      coordinator.registerSubscription(yMap1, throwingUnsub);
-      coordinator.registerSubscription(yMap2, normalUnsub);
-
-      // Should not throw
-      expect(() => coordinator.disposeAll()).not.toThrow();
-
-      // Both should have been called
-      expect(throwingUnsub).toHaveBeenCalledOnce();
-      expect(normalUnsub).toHaveBeenCalledOnce();
-    });
-
-    it("disposeAll is idempotent", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-      const yMap = new Y.Map();
-      const unsub = vi.fn();
-
-      coordinator.registerSubscription(yMap, unsub);
-
-      coordinator.disposeAll();
-      coordinator.disposeAll();
-      coordinator.disposeAll();
-
-      expect(unsub).toHaveBeenCalledOnce();
-    });
-  });
-
   describe("Arrays with Delta During Sync", () => {
     it("initially no arrays are marked with delta", () => {
       const doc = new Y.Doc();
@@ -451,7 +357,7 @@ describe("ValtioYjsCoordinator", () => {
     });
 
     afterEach(() => {
-      coordinator.disposeAll();
+      coordinator.dispose();
     });
 
     it("enqueueMapSet queues a map set operation", () => {

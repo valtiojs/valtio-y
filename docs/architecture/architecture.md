@@ -42,7 +42,7 @@ Public API (bridge)  Controller Proxy Layer (how)   Synchronization Layer       
 
 - `SynchronizationState` (`valtio-y/src/core/synchronization-state.ts`):
   - Pure data holder with no dependencies, encapsulates all per-instance state.
-  - Manages caches (`yTypeToValtioProxy`, `valtioProxyToYType`), subscription disposers, and a reconciliation lock (`isReconciling`).
+  - Manages caches (`yTypeToValtioProxy`, `valtioProxyToYType`), a reconciliation lock (`isReconciling`), and whether syncing has stopped (`isDisposed`).
   - Prevents global state leakage; supports multiple independent instances.
 
 - `WriteScheduler` (within coordinator):
@@ -79,4 +79,4 @@ Public API (bridge)  Controller Proxy Layer (how)   Synchronization Layer       
   - Returns `{ proxy, dispose, bootstrap }`.
   - `bootstrap(data)` initializes an empty Y document from plain data using converter utilities, then locally reconciles to materialize proxies.
   - Why separate `bootstrap`: supports asynchronous data loading and explicit control over when initial content is written to the Y document (e.g., wait for remote data or user input before initializing).
-  - `dispose()` removes listeners and disposes subscriptions held in the coordinator's `SynchronizationState`.
+  - `dispose()` stops listening to the document and stops writing local changes to it.

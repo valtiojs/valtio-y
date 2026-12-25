@@ -25,11 +25,9 @@ export class SynchronizationState {
   // takes its place, right after the transaction.
   readonly yTypeToWrittenItem = new WeakMap<AnySharedType, unknown>();
 
-  // Track unsubscribe function for Valtio subscriptions per Y type
-  readonly yTypeToUnsubscribe = new WeakMap<AnySharedType, () => void>();
-
-  // Track all unsubscribe functions for a full dispose
-  private readonly allUnsubscribers = new Set<() => void>();
+  // Set by dispose(). Controllers check this instead of being unsubscribed one by one, because a
+  // list of them all would keep every object alive that was ever part of the state.
+  isDisposed = false;
 
   // Global flag used to prevent reflecting Valtio changes back into Yjs
   // during reconciliation (when Yjs -> Valtio sync is happening)
@@ -38,56 +36,6 @@ export class SynchronizationState {
   // During a sync pass, arrays that have a recorded delta should not be
   // structurally reconciled to avoid double-applying (structure + delta).
   private arraysWithDeltaDuringSync: WeakSet<Y.Array<unknown>> | null = null;
-
-  /**
-   * Register a subscription cleanup function for a Y type.
-   * If a subscription already exists for this type, it will be cleaned up first.
-   */
-  registerSubscription(yType: AnySharedType, unsubscribe: () => void): void {
-    const existing = this.yTypeToUnsubscribe.get(yType);
-    if (existing) existing();
-    this.yTypeToUnsubscribe.set(yType, unsubscribe);
-    this.allUnsubscribers.add(unsubscribe);
-  }
-
-  /**
-   * Unregister and cleanup a subscription for a Y type.
-   * Safe to call even if no subscription exists.
-   */
-  unregisterSubscription(yType: AnySharedType): void {
-    const unsubscribe = this.yTypeToUnsubscribe.get(yType);
-    if (!unsubscribe) return;
-    this.yTypeToUnsubscribe.delete(yType);
-    this.allUnsubscribers.delete(unsubscribe);
-    try {
-      unsubscribe();
-    } catch {
-      // ignore errors during best-effort cleanup
-    }
-  }
-
-  /**
-   * Register a generic disposable callback (e.g., for leaf node observers).
-   * Used for cleanup tasks that don't map directly to Y types.
-   */
-  registerDisposable(dispose: () => void): void {
-    this.allUnsubscribers.add(dispose);
-  }
-
-  /**
-   * Dispose all registered subscriptions and cleanup callbacks.
-   * Errors during cleanup are silently ignored to ensure all cleanups attempt to run.
-   */
-  disposeAll(): void {
-    for (const unsub of this.allUnsubscribers) {
-      try {
-        unsub();
-      } catch {
-        // ignore - best effort cleanup
-      }
-    }
-    this.allUnsubscribers.clear();
-  }
 
   /**
    * Mark a set of arrays as having delta events during the current sync pass.
