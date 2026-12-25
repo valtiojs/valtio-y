@@ -3,7 +3,6 @@
 import { describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { createYjsProxy } from "../../src/index";
-import { planArrayOps } from "../../src/planning/array-ops-planner";
 
 const waitMicrotask = () => Promise.resolve();
 
@@ -398,42 +397,6 @@ describe("Array Operations Detailed Testing", () => {
       proxy.splice(2, 1, "not-undefined");
       await waitMicrotask();
       expect(yArr.toJSON()).toEqual(["a", "not-null", "not-undefined", "b"]);
-    });
-  });
-
-  describe("Planning Logic Testing", () => {
-    it("should correctly identify operation types in planning", () => {
-      // This test will help us verify the planning logic is working
-
-      // Test pure delete
-      let result = planArrayOps([["delete", [1], "old-value"]], 3, undefined);
-      expect(result.deletes.has(1)).toBe(true);
-      expect(result.sets.size).toBe(0);
-      expect(result.replaces.size).toBe(0);
-
-      // Test replace when index is within bounds at batch start
-      result = planArrayOps(
-        [["set", [1], "new-value", "old-value"]],
-        3,
-        undefined,
-      );
-      expect(result.replaces.has(1)).toBe(true);
-      expect(result.deletes.size).toBe(0);
-      expect(result.sets.size).toBe(0);
-
-      // Test replace (delete + set at same index)
-      result = planArrayOps(
-        [
-          ["delete", [1], "old-value"],
-          ["set", [1], "new-value", "old-value"],
-        ],
-        3,
-        undefined,
-      );
-      expect(result.replaces.has(1)).toBe(true);
-      expect(result.replaces.get(1)).toBe("new-value");
-      expect(result.sets.size).toBe(0);
-      expect(result.deletes.size).toBe(0);
     });
   });
 

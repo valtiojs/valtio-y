@@ -2,11 +2,13 @@ import * as Y from "yjs";
 import {
   getOrCreateValtioProxy,
   getValtioProxyForYType,
+  toStateValue,
 } from "../bridge/valtio-bridge";
 import type { ValtioYjsCoordinator } from "../core/coordinator";
 import { isYSharedContainer, isYArray, isYMap } from "../core/guards";
-import { yTypeToJSON } from "../core/types";
+import { isDeleted, yTypeToJSON } from "../core/types";
 import { ValtioYReconciliationError } from "../core/errors";
+import { unwrapProxy } from "../utils/unwrap-proxy";
 
 function cleanupNestedValue(
   coordinator: ValtioYjsCoordinator,
@@ -15,60 +17,19 @@ function cleanupNestedValue(
   if (!value || typeof value !== "object") {
     return;
   }
-  const yType = coordinator.state.valtioProxyToYType.get(value as object);
-  if (!yType) {
+  const yType = coordinator.state.valtioProxyToYType.get(value);
+  // `state.selected = state.items[0]` puts one proxy in two places. When it leaves one of them, it
+  // still belongs to the item it was made for, unless that item is gone.
+  if (!yType || !isDeleted(yType)) {
     return;
   }
   coordinator.unregisterSubscription(yType);
   coordinator.state.yTypeToValtioProxy.delete(yType);
-  coordinator.state.valtioProxyToYType.delete(value as object);
-}
-
-/**
- * Finds object-type items that were removed from an array, handling duplicates correctly.
- * Uses multiset difference: counts occurrences in new array, then finds old items not retained.
- *
- * Purpose: Identifies Valtio proxy objects that need cleanup (unsubscription and cache removal)
- * when arrays are reconciled during Yjs → Valtio sync.
- *
- * Example: old=[A, A, B], new=[A, C] → returns [A, B] (one A and B were removed)
- *
- * @internal - Exported for testing purposes only
- */
-export function findRemovedControllers(
-  oldItems: unknown[],
-  newItems: unknown[],
-): object[] {
-  // Early exit: no objects to cleanup
-  if (oldItems.length === 0) return [];
-
-  // Count how many times each object appears in the new array
-  const retainedCounts = new Map<object, number>();
-  for (const item of newItems) {
-    if (item && typeof item === "object") {
-      const obj = item as object;
-      retainedCounts.set(obj, (retainedCounts.get(obj) ?? 0) + 1);
-    }
+  coordinator.state.valtioProxyToYType.delete(value);
+  // Everything inside went with it.
+  for (const child of Object.values(value)) {
+    cleanupNestedValue(coordinator, child);
   }
-
-  // Find objects from old array that aren't sufficiently retained in new array
-  const removed: object[] = [];
-  for (const item of oldItems) {
-    if (!item || typeof item !== "object") continue;
-
-    const obj = item as object;
-    const count = retainedCounts.get(obj) ?? 0;
-
-    if (count > 0) {
-      // This instance is retained, decrement count
-      retainedCounts.set(obj, count - 1);
-    } else {
-      // No more retained instances, this one was removed
-      removed.push(obj);
-    }
-  }
-
-  return removed;
 }
 
 // Reconciler layer
@@ -106,11 +67,11 @@ export function reconcileValtioMap(
 
   withReconcilingLock(() => {
     try {
-      coordinator.logger.debug("reconcileValtioMap start", {
+      coordinator.logger.debug("reconcileValtioMap start", () => ({
         yKeys: Array.from(yMap.keys()),
         valtioKeys: Object.keys(valtioProxy),
         yJson: yTypeToJSON(yMap),
-      });
+      }));
       const yKeys = new Set(Array.from(yMap.keys()).map((k) => String(k)));
       const valtioKeys = new Set(Object.keys(valtioProxy));
       const allKeys = new Set<string>([...yKeys, ...valtioKeys]);
@@ -191,9 +152,9 @@ export function reconcileValtioMap(
           }
         }
       }
-      coordinator.logger.debug("reconcileValtioMap end", {
+      coordinator.logger.debug("reconcileValtioMap end", () => ({
         valtioKeys: Object.keys(valtioProxy),
-      });
+      }));
     } catch (err) {
       coordinator.logger.error("[reconcile] Failed to reconcile map", {
         error: err,
@@ -209,12 +170,22 @@ export function reconcileValtioMap(
 }
 
 /**
- * Performs coarse structural reconciliation for arrays.
- * Granular delta-based reconciliation is handled by reconcileValtioArrayWithDelta().
- * This function is used when:
- * - Initial materialization of an array
- * - No delta is available (e.g., applying state vector)
- * - Structural reconciliation is needed for deeply nested arrays
+ * A list with local changes that are not written yet must not be overwritten. Writing them merges
+ * both sides and brings the list up to date afterwards.
+ */
+function hasUnwrittenChanges(
+  coordinator: ValtioYjsCoordinator,
+  yArray: Y.Array<unknown>,
+): boolean {
+  return coordinator.getPendingArrayChange(yArray) !== undefined;
+}
+
+/**
+ * Brings the controller of a Y.Array in line with it.
+ *
+ * The lists are compared, instead of repeating the changes that Yjs reports. Their positions are only
+ * right if nothing has changed since, and an `observe` handler of the app can have changed the list
+ * once more by now.
  */
 export function reconcileValtioArray(
   coordinator: ValtioYjsCoordinator,
@@ -225,72 +196,41 @@ export function reconcileValtioArray(
   const valtioProxy = getValtioProxyForYType(coordinator, yArray) as
     | unknown[]
     | undefined;
-  if (!valtioProxy) return;
+  if (!valtioProxy || hasUnwrittenChanges(coordinator, yArray)) return;
 
   withReconcilingLock(() => {
     try {
-      // Skip structural reconcile if this array has a delta in the current sync pass
-      if (coordinator.state.shouldSkipArrayStructuralReconcile(yArray)) {
-        coordinator.logger.debug(
-          "reconcileValtioArray skipped due to pending delta",
-          {
-            yLength: yArray.length,
-            valtioLength: valtioProxy.length,
-          },
-        );
-        return;
+      const items = yArray
+        .toArray()
+        .map((item) => toStateValue(coordinator, item, doc));
+      const local = unwrapProxy(valtioProxy);
+
+      // Only what lies between the first and the last difference is replaced.
+      let start = 0;
+      let end = items.length;
+      let localEnd = local.length;
+      while (start < end && start < localEnd && items[start] === local[start]) {
+        start++;
       }
-      coordinator.logger.debug("reconcileValtioArray start", {
-        yLength: yArray.length,
-        valtioLength: valtioProxy.length,
-        yJson: yTypeToJSON(yArray),
-      });
-      const newContent = yArray.toArray().map((item) => {
-        if (isYSharedContainer(item)) {
-          return getOrCreateValtioProxy(coordinator, item, doc);
-        } else {
-          return item;
-        }
-      });
-      // Find controllers that need cleanup (present in old array but not in new)
-      // Uses reference counting to handle duplicates correctly (same object appearing multiple times)
-      const removedControllers = findRemovedControllers(
-        valtioProxy.slice(),
-        newContent,
+      while (
+        end > start &&
+        localEnd > start &&
+        items[end - 1] === local[localEnd - 1]
+      ) {
+        end--;
+        localEnd--;
+      }
+      if (start === end && start === localEnd) return;
+
+      coordinator.logger.debug("[reconcile] list", { start, end, localEnd });
+      const replaced = valtioProxy.splice(
+        start,
+        localEnd - start,
+        ...items.slice(start, end),
       );
-
-      coordinator.logger.debug("reconcile array splice", newContent.length);
-      valtioProxy.splice(0, valtioProxy.length, ...newContent);
-
-      // Cleanup removed controllers (unsubscribe and remove from caches)
-      for (const removed of removedControllers) {
-        cleanupNestedValue(coordinator, removed);
+      for (const item of replaced) {
+        cleanupNestedValue(coordinator, item);
       }
-
-      // Recursively reconcile nested containers to ensure deep materialization
-      for (const item of newContent) {
-        if (item && isYSharedContainer(item)) {
-          if (isYMap(item)) {
-            reconcileValtioMap(
-              coordinator,
-              item as Y.Map<unknown>,
-              doc,
-              withReconcilingLock,
-            );
-          } else if (isYArray(item)) {
-            reconcileValtioArray(
-              coordinator,
-              item as Y.Array<unknown>,
-              doc,
-              withReconcilingLock,
-            );
-          }
-        }
-      }
-
-      coordinator.logger.debug("reconcileValtioArray end", {
-        valtioLength: valtioProxy.length,
-      });
     } catch (err) {
       coordinator.logger.error("[reconcile] Failed to reconcile array", {
         error: err,
@@ -303,105 +243,5 @@ export function reconcileValtioArray(
         err,
       );
     }
-  });
-}
-
-/**
- * Applies a granular Yjs delta to the Valtio array proxy, avoiding full re-splices.
- * The delta format follows Yjs ArrayEvent.changes.delta: an array of ops
- * where each op is one of { retain: number } | { delete: number } | { insert: unknown[] }.
- */
-export function reconcileValtioArrayWithDelta(
-  coordinator: ValtioYjsCoordinator,
-  yArray: Y.Array<unknown>,
-  doc: Y.Doc,
-  delta: Array<{ retain?: number; delete?: number; insert?: unknown[] }>,
-  withReconcilingLock: (fn: () => void) => void = (fn) => fn(),
-): void {
-  const valtioProxy = getValtioProxyForYType(coordinator, yArray) as
-    | unknown[]
-    | undefined;
-  if (!valtioProxy) return;
-
-  withReconcilingLock(() => {
-    coordinator.logger.debug("reconcileValtioArrayWithDelta start", {
-      delta,
-      valtioLength: valtioProxy.length,
-    });
-
-    let position = 0;
-    let step = 0;
-    for (const d of delta) {
-      coordinator.logger.debug("delta.step", { step: step++, d, position });
-      if (d.retain && d.retain > 0) {
-        position += d.retain;
-        continue;
-      }
-      if (d.delete && d.delete > 0) {
-        const deleteCount = d.delete;
-        if (deleteCount > 0) {
-          const removedItems = valtioProxy.slice(
-            position,
-            position + deleteCount,
-          );
-          valtioProxy.splice(position, deleteCount);
-          for (const item of removedItems) {
-            cleanupNestedValue(coordinator, item);
-          }
-        }
-        continue;
-      }
-      if (d.insert && d.insert.length > 0) {
-        const converted = d.insert.map((item) => {
-          if (isYSharedContainer(item)) {
-            return getOrCreateValtioProxy(coordinator, item, doc);
-          } else {
-            return item;
-          }
-        });
-        // Idempotency guard: prevents double-application when structural reconciliation
-        // already materialized the array with final Yjs state.
-        //
-        // Context: When an unmaterialized array is first accessed during a sync pass,
-        // getOrCreateValtioProxy() calls processYArrayItems() which uses yArray.toArray()
-        // to get the CURRENT (post-update) state. Then this delta reconciliation runs.
-        // If the delta describes changes already reflected in toArray(), we'd apply them twice.
-        //
-        // Solution: Check if items are already present at this position using reference equality.
-        // - For controller proxies: Reference equality ensures same proxy instance
-        // - For primitives: Value equality is sufficient (42 === 42)
-        //
-        // Note: This is NOT general deduplication - it specifically guards against double-applying
-        // the same delta. Legitimate duplicate values (e.g., [1, 1]) are preserved correctly.
-        const existingSlice = valtioProxy.slice(
-          position,
-          position + converted.length,
-        );
-        const alreadyPresent =
-          converted.length > 0 &&
-          converted.every((v, i) => existingSlice[i] === v);
-        if (alreadyPresent) {
-          coordinator.logger.debug("delta.insert (skipped: already present)", {
-            at: position,
-            count: converted.length,
-          });
-          position += converted.length;
-          continue;
-        }
-        coordinator.logger.debug("delta.insert", {
-          at: position,
-          count: converted.length,
-        });
-        valtioProxy.splice(position, 0, ...converted);
-
-        position += converted.length;
-        continue;
-      }
-      // Unknown or empty op: skip
-    }
-
-    coordinator.logger.debug("reconcileValtioArrayWithDelta end", {
-      valtioLength: valtioProxy.length,
-    });
   });
 }

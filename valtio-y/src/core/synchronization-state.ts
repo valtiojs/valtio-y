@@ -1,4 +1,3 @@
-import * as Y from "yjs";
 import type { YSharedContainer } from "./yjs-types";
 
 /**
@@ -21,6 +20,9 @@ export class SynchronizationState {
   // Bidirectional caches: Y type <-> Valtio proxy
   readonly yTypeToValtioProxy = new WeakMap<AnySharedType, object>();
   readonly valtioProxyToYType = new WeakMap<object, AnySharedType>();
+  // The local value a list item was written from. It stands for the item until the controller
+  // takes its place, right after the transaction.
+  readonly yTypeToWrittenItem = new WeakMap<AnySharedType, unknown>();
 
   // Track unsubscribe function for Valtio subscriptions per Y type
   readonly yTypeToUnsubscribe = new WeakMap<AnySharedType, () => void>();
@@ -31,10 +33,6 @@ export class SynchronizationState {
   // Global flag used to prevent reflecting Valtio changes back into Yjs
   // during reconciliation (when Yjs -> Valtio sync is happening)
   isReconciling = false;
-
-  // During a sync pass, arrays that have a recorded delta should not be
-  // structurally reconciled to avoid double-applying (structure + delta).
-  private arraysWithDeltaDuringSync: WeakSet<Y.Array<unknown>> | null = null;
 
   /**
    * Register a subscription cleanup function for a Y type.
@@ -84,33 +82,5 @@ export class SynchronizationState {
       }
     }
     this.allUnsubscribers.clear();
-  }
-
-  /**
-   * Mark a set of arrays as having delta events during the current sync pass.
-   * These arrays should skip structural reconciliation to avoid double-applying changes.
-   */
-  setArraysWithDeltaDuringSync(arrays: Iterable<Y.Array<unknown>>): void {
-    const ws = new WeakSet<Y.Array<unknown>>();
-    for (const a of arrays) ws.add(a);
-    this.arraysWithDeltaDuringSync = ws;
-  }
-
-  /**
-   * Clear the delta tracking for arrays (called after sync pass completes).
-   */
-  clearArraysWithDeltaDuringSync(): void {
-    this.arraysWithDeltaDuringSync = null;
-  }
-
-  /**
-   * Check if an array should skip structural reconciliation during this sync pass.
-   * Returns true if the array had delta events and should not be structurally reconciled.
-   */
-  shouldSkipArrayStructuralReconcile(arr: Y.Array<unknown>): boolean {
-    return (
-      this.arraysWithDeltaDuringSync !== null &&
-      this.arraysWithDeltaDuringSync.has(arr)
-    );
   }
 }

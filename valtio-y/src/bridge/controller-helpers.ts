@@ -1,4 +1,5 @@
 import type * as Y from "yjs";
+import type { ArrayGap } from "../scheduling/batch-types";
 import type { ValtioYjsCoordinator } from "../core/coordinator";
 import { isYSharedContainer } from "../core/guards";
 import type { YSharedContainer } from "../core/yjs-types";
@@ -63,27 +64,79 @@ export function filterMapOperations(ops: unknown[]): unknown[] {
   });
 }
 
+/** What a list held before the item at `index` was written or deleted. */
+export function itemsBefore(
+  items: readonly unknown[],
+  index: number,
+  previous: unknown,
+): unknown[] {
+  // Without a previous item, the write added a place at the end.
+  if (previous === undefined) {
+    return items.slice(0, lastFilledIndex(items, index - 1) + 1);
+  }
+  const before = items.slice();
+  before[index] = previous;
+  return before;
+}
+
 /**
- * Roll back array proxy changes by resyncing from the Y.Array source.
- * This is more robust than using operation metadata, as it ensures the proxy
- * exactly matches the Y.Array state after a failed validation.
+ * JavaScript inserts into a list by first moving the later items to the right, the last one first,
+ * and then writing the new items from left to right. An invalid new item stops that halfway, so
+ * this keeps track of the slots that were opened until the last of them is filled.
  */
-export function rollbackArrayChanges(
+export function trackArrayGap(
+  gap: ArrayGap | undefined,
+  items: readonly unknown[],
+  index: number,
+  previous: unknown,
+): ArrayGap | undefined {
+  if (gap) {
+    const { start, size, next } = gap;
+    const last = start + size - 1;
+    if (next === undefined) {
+      const isMove = index === last && items[index] === items[start - 1];
+      if (isMove && start > 0) return { start: start - 1, size };
+    }
+    // The first new item can replace an old one to the left of the gap, as in `splice(0, 1, a, b)`.
+    if (index < last && (next === undefined || index === next)) {
+      return { start, size, next: index + 1 };
+    }
+  }
+  // The first step of an insert copies the last item to a place past the end.
+  if (previous !== undefined) return undefined;
+  const last = lastFilledIndex(items, index - 1);
+  return last !== -1 && items[last] === items[index]
+    ? { start: last, size: index - last }
+    : undefined;
+}
+
+/**
+ * Take back a rejected write to a list, together with the unfinished insert it belongs to.
+ * Other changes made in the same tick stay.
+ */
+export function undoArraySet(
   coordinator: ValtioYjsCoordinator,
-  yArray: Y.Array<unknown>,
-  arrProxy: unknown[],
-  doc: Y.Doc,
-  getOrCreateProxy: CreateControllerFn,
+  items: unknown[],
+  index: number,
+  previous: unknown,
+  gap: ArrayGap | undefined,
 ): void {
   coordinator.withReconcilingLock(() => {
-    const snapshot = yArray.toArray().map((item) => {
-      if (isYSharedContainer(item)) {
-        return getOrCreateProxy(coordinator, item, doc);
-      }
-      return item;
-    });
-    arrProxy.splice(0, arrProxy.length, ...snapshot);
+    const isInsert = gap !== undefined && index < gap.start + gap.size;
+    if (!isInsert || index < gap.start) {
+      if (previous === undefined) delete items[index];
+      else items[index] = previous;
+    }
+    if (isInsert) items.splice(gap.start, gap.size);
+    // Leave no empty slots at the end.
+    items.splice(lastFilledIndex(items, items.length - 1) + 1);
   });
+}
+
+function lastFilledIndex(items: readonly unknown[], from: number): number {
+  let index = from;
+  while (index >= 0 && !(index in items)) index--;
+  return index;
 }
 
 /**

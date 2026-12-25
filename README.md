@@ -28,7 +28,7 @@ valtio-y synchronizes your [Valtio](https://github.com/pmndrs/valtio) state with
 
 ## Why valtio-y?
 
-Most CRDT bindings struggle with the "last 10%" of complexity: correctly handling **array moves** (reordering items without deleting/recreating them), **replacing objects** without breaking references, and maintaining **referential equality** for React renders.
+Most CRDT bindings struggle with the "last 10%" of complexity: correctly handling **array moves** (reordering items without deleting/recreating the others), **replacing objects** without breaking references, and maintaining **referential equality** for React renders.
 
 valtio-y is a ground-up rewrite focused on **correctness** and **performance**:
 
@@ -276,7 +276,7 @@ valtio-y is fast out of the box with automatic batching, bulk operations, and ef
 
 - `undefined` values (use `null` or delete the key)
 - Non-serializable types (functions, symbols, class instances)
-- Direct length manipulation (use `array.splice()` instead of `array.length = N`)
+- Sparse arrays (`array.length = N` can shorten a list, but not extend it)
 
 ### What Works
 
@@ -324,7 +324,7 @@ valtio-y currently focuses on collaborative data structures like maps, arrays, a
 
 - Use `undefined` values (use `null` or delete the property)
 - Store functions or class instances (not serializable)
-- Manipulate `array.length` directly (use `splice()` instead)
+- Create sparse arrays (use `push(null)` instead of extending `array.length`)
 
 **→ See [Performance Guide](./guides/performance-guide.md) for advanced patterns like concurrent list reordering with fractional indexing**
 

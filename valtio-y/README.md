@@ -225,7 +225,7 @@ No reducers, no actions, no manual sync code. Just: `state.count++`
 
 - Don't use `undefined` (use `null` or delete the property)
 - Don't store functions or class instances (not serializable)
-- Use `array.splice()` instead of `array.length = N`
+- Don't create sparse arrays (`array.length = N` can shorten a list, but not extend it)
 
 For text editors, use native Yjs integrations: [Lexical](https://lexical.dev/), [TipTap](https://tiptap.dev/), or [ProseMirror](https://prosemirror.net/).
 

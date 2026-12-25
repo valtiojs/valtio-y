@@ -9,12 +9,13 @@ import {
   type ApplyFunctions,
 } from "../scheduling/write-scheduler";
 import { applyMapDeletes, applyMapSets } from "../scheduling/map-apply";
-import { applyArrayOperations } from "../scheduling/array-apply";
+import { applyArrayChanges } from "../scheduling/array-apply";
 import {
   reconcileValtioArray,
   reconcileValtioMap,
 } from "../reconcile/reconciler";
 import { getYDoc } from "./types";
+import type { PendingArrayChange } from "../scheduling/batch-types";
 import type { PostTransactionQueue } from "../scheduling/post-transaction-queue";
 
 /**
@@ -50,16 +51,16 @@ export class ValtioYjsCoordinator {
     // Wire up apply functions with proper dependencies via closures
     // This eliminates the need for setter injection
     const applyFunctions: ApplyFunctions = {
+      applyArrayChanges: (changes, queue, withLock) => {
+        applyArrayChanges(this, changes, queue, withLock);
+      },
+
       applyMapDeletes: (deletes) => {
         applyMapDeletes(deletes, this.logger);
       },
 
       applyMapSets: (sets, queue, withLock) => {
         applyMapSets(sets, queue, this, withLock);
-      },
-
-      applyArrayOperations: (sets, deletes, replaces, queue, withLock) => {
-        applyArrayOperations(this, sets, deletes, replaces, queue, withLock);
       },
 
       withReconcilingLock: (fn) => {
@@ -112,26 +113,17 @@ export class ValtioYjsCoordinator {
     this.scheduler.enqueueMapDelete(yMap, key);
   }
 
-  enqueueArraySet(
+  enqueueArrayChange(
     yArray: Y.Array<unknown>,
-    index: number,
-    value: unknown,
-    postUpgrade?: (yValue: unknown) => void,
-  ): void {
-    this.scheduler.enqueueArraySet(yArray, index, value, postUpgrade);
+    getItemsBefore: () => readonly unknown[],
+  ): PendingArrayChange {
+    return this.scheduler.enqueueArrayChange(yArray, getItemsBefore);
   }
 
-  enqueueArrayReplace(
+  getPendingArrayChange(
     yArray: Y.Array<unknown>,
-    index: number,
-    value: unknown,
-    postUpgrade?: (yValue: unknown) => void,
-  ): void {
-    this.scheduler.enqueueArrayReplace(yArray, index, value, postUpgrade);
-  }
-
-  enqueueArrayDelete(yArray: Y.Array<unknown>, index: number): void {
-    this.scheduler.enqueueArrayDelete(yArray, index);
+  ): PendingArrayChange | undefined {
+    return this.scheduler.getPendingArrayChange(yArray);
   }
 
   // ===== State Management Delegation =====
@@ -154,18 +146,6 @@ export class ValtioYjsCoordinator {
 
   // ===== Sync Pass Helpers =====
 
-  setArraysWithDeltaDuringSync(arrays: Iterable<Y.Array<unknown>>): void {
-    this.state.setArraysWithDeltaDuringSync(arrays);
-  }
-
-  clearArraysWithDeltaDuringSync(): void {
-    this.state.clearArraysWithDeltaDuringSync();
-  }
-
-  shouldSkipArrayStructuralReconcile(arr: Y.Array<unknown>): boolean {
-    return this.state.shouldSkipArrayStructuralReconcile(arr);
-  }
-
   requestMapStructuralFinalize(
     yMap: Y.Map<unknown>,
     queue: PostTransactionQueue,
@@ -173,9 +153,9 @@ export class ValtioYjsCoordinator {
   ): void {
     const doc = getYDoc(yMap);
     if (!doc) return;
-    this.logger.trace("[coordinator] schedule map finalize", {
+    this.logger.trace("[coordinator] schedule map finalize", () => ({
       keys: Array.from(yMap.keys()),
-    });
+    }));
     queue.enqueue(() =>
       reconcileValtioMap(this, yMap, doc, withReconcilingLock),
     );

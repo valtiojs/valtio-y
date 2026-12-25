@@ -371,76 +371,6 @@ describe("ValtioYjsCoordinator", () => {
     });
   });
 
-  describe("Arrays with Delta During Sync", () => {
-    it("initially no arrays are marked with delta", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-      const yArray = new Y.Array();
-
-      expect(coordinator.shouldSkipArrayStructuralReconcile(yArray)).toBe(
-        false,
-      );
-    });
-
-    it("setArraysWithDeltaDuringSync marks arrays", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-      const yArray1 = new Y.Array();
-      const yArray2 = new Y.Array();
-
-      coordinator.setArraysWithDeltaDuringSync([yArray1, yArray2]);
-
-      expect(coordinator.shouldSkipArrayStructuralReconcile(yArray1)).toBe(
-        true,
-      );
-      expect(coordinator.shouldSkipArrayStructuralReconcile(yArray2)).toBe(
-        true,
-      );
-    });
-
-    it("clearArraysWithDeltaDuringSync clears all marks", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-      const yArray = new Y.Array();
-
-      coordinator.setArraysWithDeltaDuringSync([yArray]);
-      expect(coordinator.shouldSkipArrayStructuralReconcile(yArray)).toBe(true);
-
-      coordinator.clearArraysWithDeltaDuringSync();
-      expect(coordinator.shouldSkipArrayStructuralReconcile(yArray)).toBe(
-        false,
-      );
-    });
-
-    it("only marked arrays return true for shouldSkip", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-      const yArray1 = new Y.Array();
-      const yArray2 = new Y.Array();
-
-      coordinator.setArraysWithDeltaDuringSync([yArray1]);
-
-      expect(coordinator.shouldSkipArrayStructuralReconcile(yArray1)).toBe(
-        true,
-      );
-      expect(coordinator.shouldSkipArrayStructuralReconcile(yArray2)).toBe(
-        false,
-      );
-    });
-
-    it("can handle empty array set", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-      const yArray = new Y.Array();
-
-      coordinator.setArraysWithDeltaDuringSync([]);
-
-      expect(coordinator.shouldSkipArrayStructuralReconcile(yArray)).toBe(
-        false,
-      );
-    });
-  });
-
   describe("Write Scheduler Integration", () => {
     let coordinator: ValtioYjsCoordinator;
     let doc: Y.Doc;
@@ -472,31 +402,15 @@ describe("ValtioYjsCoordinator", () => {
       }).not.toThrow();
     });
 
-    it("enqueueArraySet queues an array set operation", () => {
+    it("enqueueArrayChange keeps what the list held before the first change", () => {
       const yArray = doc.getArray("test");
-      yArray.push(["initial"]);
 
-      expect(() => {
-        coordinator.enqueueArraySet(yArray, 0, "newValue");
-      }).not.toThrow();
-    });
+      const change = coordinator.enqueueArrayChange(yArray, () => ["first"]);
+      const later = coordinator.enqueueArrayChange(yArray, () => ["second"]);
 
-    it("enqueueArrayReplace queues an array replace operation", () => {
-      const yArray = doc.getArray("test");
-      yArray.push(["initial"]);
-
-      expect(() => {
-        coordinator.enqueueArrayReplace(yArray, 0, "replacement");
-      }).not.toThrow();
-    });
-
-    it("enqueueArrayDelete queues an array delete operation", () => {
-      const yArray = doc.getArray("test");
-      yArray.push(["item"]);
-
-      expect(() => {
-        coordinator.enqueueArrayDelete(yArray, 0);
-      }).not.toThrow();
+      expect(later).toBe(change);
+      expect(coordinator.getPendingArrayChange(yArray)).toBe(change);
+      expect(change.base).toEqual(["first"]);
     });
   });
 });

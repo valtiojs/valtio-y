@@ -48,6 +48,7 @@ Public API (bridge)  Controller Proxy Layer (how)   Synchronization Layer       
 - `WriteScheduler` (within coordinator):
   - Coalesces direct-child ops from all controller proxies, flushes once per microtask.
   - Applies deterministic map/array writes in a single transaction, then performs eager upgrades under the lock.
+  - For arrays it only remembers what the list held before the first change. When it writes, it compares that with the current list and touches only the items that were added or removed.
 
 - `getOrCreateValtioProxy` (router) (`valtio-y/src/bridge/valtio-bridge.ts`):
   - Accepts supported Yjs shared types and returns the appropriate Valtio proxy that acts as its controller. Creates the proxy if it doesn't exist in the coordinator's state cache.
@@ -63,9 +64,7 @@ Public API (bridge)  Controller Proxy Layer (how)   Synchronization Layer       
 - Synchronizer (`setupSyncListener`) (`valtio-y/src/synchronizer.ts`):
   - Listens via `yRoot.observeDeep`.
   - Skips transactions with our origin to avoid feedback loops.
-  - Two-phase reconciliation on inbound changes:
-    1) Walk `.parent` to find the nearest materialized ancestor (boundary) and reconcile it to ensure structure and controller materialization.
-    2) Apply granular array deltas to direct array targets after parents are materialized. Arrays with recorded deltas are skipped in phase 1 to avoid double-application.
+  - For each event, walks `.parent` to find the nearest materialized ancestor (boundary) and reconciles it, parents first. This ensures structure and controller materialization.
 
 - Reconciler (`reconcileValtioMap`, `reconcileValtioArray`) (`valtio-y/src/reconcile/reconciler.ts`):
   - Ensures the Valtio proxy structure matches the Yjs structure, creating missing keys/items and controller proxies for nested Y types, deleting extras, and updating primitive values.

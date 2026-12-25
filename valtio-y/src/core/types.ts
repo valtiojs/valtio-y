@@ -101,6 +101,13 @@ export function isRawDeleteMapOp(op: unknown): op is ["delete", [string]] {
   );
 }
 
+/** Accepts both numeric indices and string indices that represent numbers. */
+function isArrayIndex(key: unknown): boolean {
+  if (typeof key !== "number" && !/^\d+$/.test(String(key))) return false;
+  // To JavaScript, a larger number is the name of a property and not an item of the list.
+  return Number(key) < 2 ** 32 - 1;
+}
+
 export function isRawSetArrayOp(
   op: unknown,
 ): op is ["set", [number | string], unknown, unknown] {
@@ -112,16 +119,12 @@ export function isRawSetArrayOp(
   ) {
     return false;
   }
-  const idx = op[1][0];
-  // Accept both numeric indices and string indices that represent numbers
-  return (
-    typeof idx === "number" || (typeof idx === "string" && /^\d+$/.test(idx))
-  );
+  return isArrayIndex(op[1][0]);
 }
 
 export function isRawDeleteArrayOp(
   op: unknown,
-): op is ["delete", [number | string]] {
+): op is ["delete", [number | string], unknown] {
   if (
     !Array.isArray(op) ||
     op[0] !== "delete" ||
@@ -130,10 +133,18 @@ export function isRawDeleteArrayOp(
   ) {
     return false;
   }
-  const idx = op[1][0];
-  // Accept both numeric indices and string indices that represent numbers
+  return isArrayIndex(op[1][0]);
+}
+
+export function isRawArrayLengthOp(
+  op: unknown,
+): op is ["set", ["length"], number, number] {
   return (
-    typeof idx === "number" || (typeof idx === "string" && /^\d+$/.test(idx))
+    Array.isArray(op) &&
+    op[0] === "set" &&
+    Array.isArray(op[1]) &&
+    op[1].length === 1 &&
+    op[1][0] === "length"
   );
 }
 
@@ -296,6 +307,15 @@ export interface YInternalItem {
 export function getYItemId(target: unknown): string | undefined {
   const item = (target as { _item?: YInternalItem })._item;
   return item?.id?.toString?.();
+}
+
+/**
+ * Whether a shared type has been removed from its document, by itself or with one of its parents.
+ */
+export function isDeleted(target: unknown): boolean {
+  return (target as { _item?: { deleted?: boolean } | null })._item?.deleted
+    ? true
+    : false;
 }
 
 /**

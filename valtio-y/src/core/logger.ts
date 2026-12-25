@@ -15,6 +15,9 @@ export type LogLevel = "off" | "error" | "warn" | "debug" | "trace";
 /**
  * Logger interface for valtio-y.
  * Provides trace, debug, warn, and error logging with automatic prefix handling.
+ *
+ * An argument given as a function is only evaluated when its level is enabled. Use one for
+ * anything that is costly to build, such as a copy of the state.
  */
 export interface Logger {
   trace: (...args: unknown[]) => void;
@@ -30,10 +33,14 @@ export interface Logger {
  * @returns Logger instance that automatically prefixes all messages with [valtio-y]
  */
 export function createLogger(level: LogLevel = "off"): Logger {
-  const withPrefix = (...args: unknown[]): unknown[] =>
-    args.length > 0 && typeof args[0] === "string"
+  const withPrefix = (...input: unknown[]): unknown[] => {
+    const args = input.map((arg): unknown =>
+      typeof arg === "function" ? (arg as () => unknown)() : arg,
+    );
+    return args.length > 0 && typeof args[0] === "string"
       ? [`${LOG_PREFIX} ${args[0] as string}`, ...(args.slice(1) as unknown[])]
       : [LOG_PREFIX, ...args];
+  };
 
   // Determine which log levels are enabled based on hierarchy
   const isTraceEnabled = level === "trace";
