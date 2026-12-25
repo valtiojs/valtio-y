@@ -10,7 +10,8 @@ concurrency:
 
 jobs:
   ci:
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest is now 26.04, which the locked Playwright does not support.
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       actions: read
