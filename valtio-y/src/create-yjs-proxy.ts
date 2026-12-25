@@ -5,13 +5,9 @@ import {
   plainObjectToYType,
   validateDeepForSharedState,
 } from "./core/converter";
-import { VALTIO_Y_ORIGIN } from "./core/constants";
 import { ValtioYjsCoordinator } from "./core/coordinator";
 import { isYArray, isYMap } from "./core/guards";
-import {
-  reconcileValtioArray,
-  reconcileValtioMap,
-} from "./reconcile/reconciler";
+import { VALTIO_Y_ORIGIN } from "./core/constants";
 import type { LogLevel } from "./core/logger";
 import {
   setupUndoManager,
@@ -195,7 +191,7 @@ export function createYjsProxy<T extends object>(
 
   // 1. Create the coordinator (fully initialized via constructor injection)
   const coordinator = new ValtioYjsCoordinator(doc, options.logLevel);
-  const stateProxy = getOrCreateValtioProxy(coordinator, yRoot, doc);
+  const stateProxy = getOrCreateValtioProxy(coordinator, yRoot);
 
   // 2. Provide developer-driven bootstrap for initial data.
   const bootstrap = (data?: T) => {
@@ -248,39 +244,12 @@ export function createYjsProxy<T extends object>(
         if (items.length > 0) yRoot.insert(0, items);
       }, VALTIO_Y_ORIGIN);
     }
-
-    // Our listener ignores our origin to avoid loops, so we must explicitly
-    // reconcile locally to materialize the proxy after bootstrap.
-    if (isYMap(yRoot)) {
-      reconcileValtioMap(coordinator, yRoot, doc, (fn) =>
-        coordinator.withReconcilingLock(fn),
-      );
-    } else if (isYArray(yRoot)) {
-      reconcileValtioArray(coordinator, yRoot, doc, (fn) =>
-        coordinator.withReconcilingLock(fn),
-      );
-    }
+    // The listener below brings the new content into the state, like any other change that does not
+    // come from the state.
   };
 
   // 3. Set up the reconciler-backed listener for remote changes.
-  const disposeSync = setupSyncListener(coordinator, doc, yRoot);
-
-  // 3.5. If the document already has data, do an initial reconciliation
-  // This handles the case where data exists before the proxy is created
-  if (
-    (isYMap(yRoot) && yRoot.size > 0) ||
-    (isYArray(yRoot) && yRoot.length > 0)
-  ) {
-    if (isYMap(yRoot)) {
-      reconcileValtioMap(coordinator, yRoot, doc, (fn) =>
-        coordinator.withReconcilingLock(fn),
-      );
-    } else if (isYArray(yRoot)) {
-      reconcileValtioArray(coordinator, yRoot, doc, (fn) =>
-        coordinator.withReconcilingLock(fn),
-      );
-    }
-  }
+  const disposeSync = setupSyncListener(coordinator, yRoot);
 
   // 4. Set up UndoManager if requested
   if (options.undoManager) {

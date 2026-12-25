@@ -2,8 +2,8 @@ import * as Y from "yjs";
 import type { PendingArrayChange } from "./batch-types";
 import type { Logger } from "../core/logger";
 import type { AnySharedType } from "../core/synchronization-state";
-import { VALTIO_Y_ORIGIN } from "../core/constants";
 import { PostTransactionQueue } from "./post-transaction-queue";
+import { VALTIO_Y_ORIGIN } from "../core/constants";
 import { ValtioYTransactionError } from "../core/errors";
 
 /**
@@ -17,7 +17,6 @@ export interface ApplyFunctions {
     arrayChanges: Map<Y.Array<unknown>, PendingArrayChange>,
     newTypes: AnySharedType[],
     postQueue: PostTransactionQueue,
-    withReconcilingLock: (fn: () => void) => void,
   ) => void;
   applyMapDeletes: (mapDeletes: Map<Y.Map<unknown>, Set<string>>) => void;
   applyMapSets: (
@@ -27,9 +26,7 @@ export interface ApplyFunctions {
   bindControllers: (
     newTypes: AnySharedType[],
     postQueue: PostTransactionQueue,
-    withReconcilingLock: (fn: () => void) => void,
   ) => void;
-  withReconcilingLock: (fn: () => void) => void;
 }
 
 export class WriteScheduler {
@@ -39,6 +36,7 @@ export class WriteScheduler {
 
   // Write scheduler state
   private flushScheduled = false;
+  private readonly ownTransactions = new WeakSet<Y.Transaction>();
 
   // Pending ops, deduped per target and key
   private pendingMapSets = new Map<Y.Map<unknown>, Map<string, unknown>>();
@@ -115,6 +113,11 @@ export class WriteScheduler {
     return this.pendingArrayChanges.get(yArray);
   }
 
+  /** Whether a transaction only wrote local changes, which the state has already. */
+  isOwnTransaction(transaction: Y.Transaction): boolean {
+    return this.ownTransactions.has(transaction);
+  }
+
   private scheduleFlush(): void {
     if (this.flushScheduled) return;
     this.flushScheduled = true;
@@ -134,7 +137,6 @@ export class WriteScheduler {
 
   private writePending(): void {
     this.flushScheduled = false;
-    const doc = this.doc;
     // Snapshot pending and clear before running to avoid re-entrancy issues
     const arrayChanges = this.pendingArrayChanges;
     const mapSets = this.pendingMapSets;
@@ -161,7 +163,9 @@ export class WriteScheduler {
     const postQueue = new PostTransactionQueue(this.log);
     const newTypes: AnySharedType[] = [];
 
-    doc.transact(() => {
+    this.doc.transact((transaction) => {
+      this.ownTransactions.add(transaction);
+
       // Apply operations with error context for debugging.
       // Lists come first: an object that leaves its list here needs none of its own changes.
       try {
@@ -169,7 +173,6 @@ export class WriteScheduler {
           arrayChanges,
           newTypes,
           postQueue,
-          this.applyFunctions.withReconcilingLock,
         );
       } catch (err) {
         this.log.error("[scheduler] Error applying array operations", {
@@ -213,14 +216,9 @@ export class WriteScheduler {
 
       // Before the transaction ends, because then subscribers of the document can already write to
       // the new objects.
-      this.applyFunctions.bindControllers(
-        newTypes,
-        postQueue,
-        this.applyFunctions.withReconcilingLock,
-      );
+      this.applyFunctions.bindControllers(newTypes, postQueue);
     }, VALTIO_Y_ORIGIN);
 
-    // Flush post-transaction callbacks with reconciling lock
-    postQueue.flush(this.applyFunctions.withReconcilingLock);
+    postQueue.flush();
   }
 }

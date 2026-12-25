@@ -41,8 +41,7 @@ describe("PostTransactionQueue", () => {
       queue.enqueue(() => results.push(2));
       queue.enqueue(() => results.push(3));
 
-      const withLock = (fn: () => void) => fn();
-      queue.flush(withLock);
+      queue.flush();
 
       expect(results).toEqual([1, 2, 3]);
     });
@@ -58,8 +57,7 @@ describe("PostTransactionQueue", () => {
       queue.enqueue(task2);
       queue.enqueue(task3);
 
-      const withLock = (fn: () => void) => fn();
-      queue.flush(withLock);
+      queue.flush();
 
       expect(task1).toHaveBeenCalledOnce();
       expect(task2).toHaveBeenCalledOnce();
@@ -70,36 +68,16 @@ describe("PostTransactionQueue", () => {
       queue.enqueue(() => {});
       queue.enqueue(() => {});
 
-      const withLock = (fn: () => void) => fn();
-      queue.flush(withLock);
+      queue.flush();
 
       expect(queue.size).toBe(0);
-    });
-
-    it("does nothing when queue is empty", () => {
-      const withLock = vi.fn((fn: () => void) => fn());
-      queue.flush(withLock);
-
-      expect(withLock).not.toHaveBeenCalled();
-    });
-
-    it("executes tasks within the provided lock", () => {
-      const task = vi.fn();
-      const withLock = vi.fn((fn: () => void) => fn());
-
-      queue.enqueue(task);
-      queue.flush(withLock);
-
-      expect(withLock).toHaveBeenCalledWith(task);
-      expect(task).toHaveBeenCalledOnce();
     });
 
     it("logs flush operation when tasks exist", () => {
       queue.enqueue(() => {});
       queue.enqueue(() => {});
 
-      const withLock = (fn: () => void) => fn();
-      queue.flush(withLock);
+      queue.flush();
 
       expect(mockLogger.debug).toHaveBeenCalledWith(
         "[PostTransactionQueue] Flushing 2 post-transaction callbacks",
@@ -107,8 +85,7 @@ describe("PostTransactionQueue", () => {
     });
 
     it("does not log when queue is empty", () => {
-      const withLock = (fn: () => void) => fn();
-      queue.flush(withLock);
+      queue.flush();
 
       expect(mockLogger.debug).not.toHaveBeenCalled();
     });
@@ -126,10 +103,8 @@ describe("PostTransactionQueue", () => {
       queue.enqueue(task2);
       queue.enqueue(task3);
 
-      const withLock = (fn: () => void) => fn();
-
       // Should not throw
-      expect(() => queue.flush(withLock)).not.toThrow();
+      expect(() => queue.flush()).not.toThrow();
 
       // All tasks should have been attempted
       expect(task1).toHaveBeenCalledOnce();
@@ -143,8 +118,7 @@ describe("PostTransactionQueue", () => {
         throw error;
       });
 
-      const withLock = (fn: () => void) => fn();
-      queue.flush(withLock);
+      queue.flush();
 
       // Check that the error log was called (2nd call, after the flush log)
       expect(mockLogger.debug).toHaveBeenCalledTimes(2);
@@ -152,20 +126,6 @@ describe("PostTransactionQueue", () => {
         2,
         "[PostTransactionQueue] Task failed (continuing with remaining tasks):",
         error,
-      );
-    });
-
-    it("handles errors from lock function itself", () => {
-      queue.enqueue(() => {});
-
-      const withLock = vi.fn(() => {
-        throw new Error("Lock error");
-      });
-
-      expect(() => queue.flush(withLock)).not.toThrow();
-      expect(mockLogger.debug).toHaveBeenCalledWith(
-        expect.stringContaining("failed"),
-        expect.any(Error),
       );
     });
 
@@ -177,8 +137,7 @@ describe("PostTransactionQueue", () => {
         throw new Error("Fail 2");
       });
 
-      const withLock = (fn: () => void) => fn();
-      queue.flush(withLock);
+      queue.flush();
 
       expect(queue.size).toBe(0);
     });
@@ -198,8 +157,7 @@ describe("PostTransactionQueue", () => {
       queue.enqueue(task2);
       queue.enqueue(task3);
 
-      const withLock = (fn: () => void) => fn();
-      queue.flush(withLock);
+      queue.flush();
 
       // All tasks attempted
       expect(task1).toHaveBeenCalledOnce();
@@ -231,8 +189,7 @@ describe("PostTransactionQueue", () => {
       queue.enqueue(() => {});
       queue.enqueue(() => {});
 
-      const withLock = (fn: () => void) => fn();
-      queue.flush(withLock);
+      queue.flush();
 
       expect(queue.size).toBe(0);
     });
@@ -241,8 +198,7 @@ describe("PostTransactionQueue", () => {
       queue.enqueue(() => {});
       expect(queue.size).toBe(1);
 
-      const withLock = (fn: () => void) => fn();
-      queue.flush(withLock);
+      queue.flush();
       expect(queue.size).toBe(0);
 
       queue.enqueue(() => {});
@@ -267,8 +223,7 @@ describe("PostTransactionQueue", () => {
       queue.enqueue(task);
       queue.clear();
 
-      const withLock = (fn: () => void) => fn();
-      queue.flush(withLock);
+      queue.flush();
 
       expect(task).not.toHaveBeenCalled();
     });
@@ -295,28 +250,26 @@ describe("PostTransactionQueue", () => {
   describe("Multiple flush cycles", () => {
     it("can enqueue and flush multiple times", () => {
       const results: string[] = [];
-      const withLock = (fn: () => void) => fn();
 
       // First cycle
       queue.enqueue(() => results.push("a"));
-      queue.flush(withLock);
+      queue.flush();
       expect(results).toEqual(["a"]);
 
       // Second cycle
       queue.enqueue(() => results.push("b"));
-      queue.flush(withLock);
+      queue.flush();
       expect(results).toEqual(["a", "b"]);
 
       // Third cycle
       queue.enqueue(() => results.push("c"));
       queue.enqueue(() => results.push("d"));
-      queue.flush(withLock);
+      queue.flush();
       expect(results).toEqual(["a", "b", "c", "d"]);
     });
 
     it("tasks can enqueue new tasks (handled in next flush)", () => {
       const results: number[] = [];
-      const withLock = (fn: () => void) => fn();
 
       queue.enqueue(() => {
         results.push(1);
@@ -325,14 +278,14 @@ describe("PostTransactionQueue", () => {
       });
       queue.enqueue(() => results.push(2));
 
-      queue.flush(withLock);
+      queue.flush();
 
       // First flush: 1, 2 (task 3 not executed yet)
       expect(results).toEqual([1, 2]);
       expect(queue.size).toBe(1);
 
       // Second flush: 3
-      queue.flush(withLock);
+      queue.flush();
       expect(results).toEqual([1, 2, 3]);
     });
 
@@ -340,15 +293,14 @@ describe("PostTransactionQueue", () => {
       const task1 = vi.fn();
       const task2 = vi.fn();
       const task3 = vi.fn();
-      const withLock = (fn: () => void) => fn();
 
       queue.enqueue(task1);
-      queue.flush(withLock);
+      queue.flush();
       expect(task1).toHaveBeenCalledOnce();
 
       queue.enqueue(task2);
       queue.enqueue(task3);
-      queue.flush(withLock);
+      queue.flush();
       expect(task2).toHaveBeenCalledOnce();
       expect(task3).toHaveBeenCalledOnce();
     });
@@ -361,22 +313,20 @@ describe("PostTransactionQueue", () => {
       queue.enqueue(() => (counter *= 2));
       queue.enqueue(() => (counter += 10));
 
-      const withLock = (fn: () => void) => fn();
-      queue.flush(withLock);
+      queue.flush();
 
       expect(counter).toBe(12); // (0 + 1) * 2 + 10
     });
 
     it("handles async operations (but does not wait)", () => {
       const results: string[] = [];
-      const withLock = (fn: () => void) => fn();
 
       queue.enqueue(() => {
         results.push("sync");
         void Promise.resolve().then(() => results.push("async"));
       });
 
-      queue.flush(withLock);
+      queue.flush();
 
       // Flush is synchronous, so only 'sync' is immediately available
       expect(results).toEqual(["sync"]);
@@ -386,8 +336,7 @@ describe("PostTransactionQueue", () => {
       queue.enqueue(() => {});
       queue.enqueue(() => {});
 
-      const withLock = (fn: () => void) => fn();
-      expect(() => queue.flush(withLock)).not.toThrow();
+      expect(() => queue.flush()).not.toThrow();
     });
 
     it("handles very large queues", () => {
@@ -400,8 +349,7 @@ describe("PostTransactionQueue", () => {
 
       expect(queue.size).toBe(count);
 
-      const withLock = (fn: () => void) => fn();
-      queue.flush(withLock);
+      queue.flush();
 
       expect(executed).toBe(count);
       expect(queue.size).toBe(0);

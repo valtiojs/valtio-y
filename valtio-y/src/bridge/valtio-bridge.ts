@@ -114,7 +114,7 @@ function attachValtioArraySubscription(
         isReplacing = false;
         return;
       }
-      if (state.isReconciling || state.isDisposed) return;
+      if (state.reconciling === arrProxy || state.isDisposed) return;
 
       coordinator.logger.debug("[controller][array] ops", () =>
         safeStringify(ops),
@@ -194,17 +194,17 @@ function attachValtioMapSubscription(
   objProxy: Record<string, unknown>,
 ): void {
   const { state } = coordinator;
-  let isReplacing = false;
 
   subscribe(
     objProxy,
     (ops: unknown[]) => {
-      // This is the replacement made below, as in the subscription to a list.
-      if (isReplacing) {
-        isReplacing = false;
+      if (state.reconciling === objProxy) {
+        // The lock is for this one change. Other subscribers are only called after this one, and what
+        // they write in turn has to be synced.
+        state.reconciling = null;
         return;
       }
-      if (state.isReconciling || state.isDisposed) return;
+      if (state.isDisposed) return;
 
       // Filter out operations on internal properties
       // 1. Filter out nested Y.js internal property changes (path.length > 1)
@@ -246,84 +246,13 @@ function attachValtioMapSubscription(
         const own = copyIntoState(coordinator, value);
         coordinator.enqueueMapSet(yMap, key, own);
         if (own !== value) {
-          isReplacing = true;
-          objProxy[key] = own;
+          coordinator.withReconcilingLock(objProxy, () => {
+            objProxy[key] = own;
+          });
         }
       }
     },
     true,
-  );
-}
-
-// Helper: Process Y.Map entries and convert them for the initial proxy
-function processYMapEntries(
-  coordinator: ValtioYjsCoordinator,
-  yMap: Y.Map<unknown>,
-  doc: Y.Doc,
-): Record<string, unknown> {
-  const initialObj: Record<string, unknown> = {};
-
-  for (const [key, value] of yMap.entries()) {
-    if (isYSharedContainer(value)) {
-      // Containers: create controller proxy recursively
-      initialObj[key] = getOrCreateValtioProxy(coordinator, value, doc);
-    } else {
-      // Primitives: store as-is
-      initialObj[key] = value;
-    }
-  }
-
-  return initialObj;
-}
-
-// Create (or reuse from cache) a Valtio proxy that mirrors a Y.Map.
-// Nested Y types are recursively materialized via getOrCreateValtioProxy.
-function getOrCreateValtioProxyForYMap(
-  coordinator: ValtioYjsCoordinator,
-  yMap: Y.Map<unknown>,
-  doc: Y.Doc,
-): object {
-  const existing = coordinator.state.yTypeToValtioProxy.get(yMap);
-  if (existing) return existing;
-
-  return createController(
-    coordinator,
-    yMap,
-    processYMapEntries(coordinator, yMap, doc),
-  );
-}
-
-// Helper: Process Y.Array items and convert them for the initial proxy
-function processYArrayItems(
-  coordinator: ValtioYjsCoordinator,
-  yArray: Y.Array<unknown>,
-  doc: Y.Doc,
-): unknown[] {
-  return yArray.toArray().map((value) => {
-    if (isYSharedContainer(value)) {
-      // Containers: create controller proxy recursively
-      return getOrCreateValtioProxy(coordinator, value, doc);
-    } else {
-      // Primitives: store as-is
-      return value;
-    }
-  });
-}
-
-function getOrCreateValtioProxyForYArray(
-  coordinator: ValtioYjsCoordinator,
-  yArray: Y.Array<unknown>,
-  doc: Y.Doc,
-): unknown[] {
-  const existing = coordinator.state.yTypeToValtioProxy.get(yArray) as
-    | unknown[]
-    | undefined;
-  if (existing) return existing;
-
-  return createController(
-    coordinator,
-    yArray,
-    processYArrayItems(coordinator, yArray, doc),
   );
 }
 
@@ -342,17 +271,37 @@ export function getYTypeForValtioProxy(
 }
 
 /**
- * The main router. It takes any Yjs shared type and returns the
- * appropriate Valtio proxy controller for it, creating it if it doesn't exist.
+ * Returns the controller of a Y type. A Y type that is new to the state gets one with its whole
+ * content, nested containers included.
  */
 export function getOrCreateValtioProxy(
   coordinator: ValtioYjsCoordinator,
   yType: YSharedContainer,
-  doc: Y.Doc,
 ): object {
-  if (isYMap(yType)) {
-    return getOrCreateValtioProxyForYMap(coordinator, yType, doc);
+  const existing = getValtioProxyForYType(coordinator, yType);
+  if (existing) return existing;
+
+  const toState = (value: unknown) => toStateValue(coordinator, value);
+  return isYMap(yType)
+    ? createController(
+        coordinator,
+        yType,
+        Object.fromEntries(
+          Array.from(yType.entries(), ([key, value]) => [key, toState(value)]),
+        ),
+      )
+    : createController(coordinator, yType, yType.toArray().map(toState));
+}
+
+/** Returns what stands for a value of the document in the state. */
+export function toStateValue(
+  coordinator: ValtioYjsCoordinator,
+  yValue: unknown,
+): unknown {
+  if (isYSharedContainer(yValue)) {
+    return getOrCreateValtioProxy(coordinator, yValue);
   }
-  // TypeScript exhaustiveness check: YSharedContainer = Y.Map | Y.Array
-  return getOrCreateValtioProxyForYArray(coordinator, yType, doc);
+  // Plain JSON written by another Yjs client. Valtio returns the proxy it already has for it.
+  if (Array.isArray(yValue) || isPlainObject(yValue)) return proxy(yValue);
+  return yValue;
 }

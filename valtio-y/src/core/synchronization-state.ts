@@ -36,13 +36,9 @@ export class SynchronizationState {
   // list of them all would keep every object alive that was ever part of the state.
   isDisposed = false;
 
-  // Global flag used to prevent reflecting Valtio changes back into Yjs
-  // during reconciliation (when Yjs -> Valtio sync is happening)
-  isReconciling = false;
-
-  // During a sync pass, arrays that have a recorded delta should not be
-  // structurally reconciled to avoid double-applying (structure + delta).
-  private arraysWithDeltaDuringSync: WeakSet<Y.Array<unknown>> | null = null;
+  // The controller that is being brought in line with the document right now, so its subscription must
+  // not write that back. All others stay unlocked: a subscriber of the app can change them in turn.
+  reconciling: object | null = null;
 
   /** Makes a controller stand for this Y type, instead of the one it stood for before. */
   bind(yType: AnySharedType, controller: object): void {
@@ -51,33 +47,5 @@ export class SynchronizationState {
     this.yTypeToValtioProxy.set(yType, controller);
     this.valtioProxyToYType.set(controller, yType);
     this.yTypeToWrittenValue.delete(yType);
-  }
-
-  /**
-   * Mark a set of arrays as having delta events during the current sync pass.
-   * These arrays should skip structural reconciliation to avoid double-applying changes.
-   */
-  setArraysWithDeltaDuringSync(arrays: Iterable<Y.Array<unknown>>): void {
-    const ws = new WeakSet<Y.Array<unknown>>();
-    for (const a of arrays) ws.add(a);
-    this.arraysWithDeltaDuringSync = ws;
-  }
-
-  /**
-   * Clear the delta tracking for arrays (called after sync pass completes).
-   */
-  clearArraysWithDeltaDuringSync(): void {
-    this.arraysWithDeltaDuringSync = null;
-  }
-
-  /**
-   * Check if an array should skip structural reconciliation during this sync pass.
-   * Returns true if the array had delta events and should not be structurally reconciled.
-   */
-  shouldSkipArrayStructuralReconcile(arr: Y.Array<unknown>): boolean {
-    return (
-      this.arraysWithDeltaDuringSync !== null &&
-      this.arraysWithDeltaDuringSync.has(arr)
-    );
   }
 }

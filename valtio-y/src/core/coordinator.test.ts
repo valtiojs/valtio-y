@@ -8,7 +8,7 @@ describe("ValtioYjsCoordinator", () => {
       const doc = new Y.Doc();
       const coordinator = new ValtioYjsCoordinator(doc);
       expect(coordinator).toBeInstanceOf(ValtioYjsCoordinator);
-      expect(coordinator.state.isReconciling).toBe(false);
+      expect(coordinator.state.reconciling).toBeNull();
       expect(coordinator.logger).toBeDefined();
       expect(coordinator.logger.trace).toBeInstanceOf(Function);
       expect(coordinator.logger.debug).toBeInstanceOf(Function);
@@ -222,128 +222,35 @@ describe("ValtioYjsCoordinator", () => {
   });
 
   describe("Reconciling Lock", () => {
-    it("starts with isReconciling=false", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-      expect(coordinator.state.isReconciling).toBe(false);
-    });
+    const coordinator = new ValtioYjsCoordinator(new Y.Doc());
+    const parent = {};
+    const child = {};
 
-    it("sets isReconciling=true during lock execution", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-      let valueInside = false;
+    it("locks one controller at a time, also in nested calls", () => {
+      const locked: unknown[] = [];
+      const note = () => locked.push(coordinator.state.reconciling);
 
-      coordinator.withReconcilingLock(() => {
-        valueInside = coordinator.state.isReconciling;
+      note();
+      coordinator.withReconcilingLock(parent, () => {
+        note();
+        coordinator.withReconcilingLock(child, note);
+        note();
       });
+      note();
 
-      expect(valueInside).toBe(true);
+      expect(locked).toEqual([null, parent, child, parent, null]);
+      expect(locked[1]).toBe(parent);
+      expect(locked[2]).toBe(child);
     });
 
-    it("resets isReconciling to false after lock execution", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-
-      coordinator.withReconcilingLock(() => {
-        // do nothing
-      });
-
-      expect(coordinator.state.isReconciling).toBe(false);
-    });
-
-    it("restores previous isReconciling value on nested calls", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-      coordinator.state.isReconciling = true;
-
-      coordinator.withReconcilingLock(() => {
-        expect(coordinator.state.isReconciling).toBe(true);
-      });
-
-      expect(coordinator.state.isReconciling).toBe(true);
-    });
-
-    it("resets isReconciling even if function throws", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-
-      expect(() => {
-        coordinator.withReconcilingLock(() => {
+    it("unlocks when the function throws", () => {
+      expect(() =>
+        coordinator.withReconcilingLock(parent, () => {
           throw new Error("test error");
-        });
-      }).toThrow("test error");
+        }),
+      ).toThrow("test error");
 
-      expect(coordinator.state.isReconciling).toBe(false);
-    });
-  });
-
-  describe("Arrays with Delta During Sync", () => {
-    it("initially no arrays are marked with delta", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-      const yArray = new Y.Array();
-
-      expect(coordinator.shouldSkipArrayStructuralReconcile(yArray)).toBe(
-        false,
-      );
-    });
-
-    it("setArraysWithDeltaDuringSync marks arrays", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-      const yArray1 = new Y.Array();
-      const yArray2 = new Y.Array();
-
-      coordinator.setArraysWithDeltaDuringSync([yArray1, yArray2]);
-
-      expect(coordinator.shouldSkipArrayStructuralReconcile(yArray1)).toBe(
-        true,
-      );
-      expect(coordinator.shouldSkipArrayStructuralReconcile(yArray2)).toBe(
-        true,
-      );
-    });
-
-    it("clearArraysWithDeltaDuringSync clears all marks", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-      const yArray = new Y.Array();
-
-      coordinator.setArraysWithDeltaDuringSync([yArray]);
-      expect(coordinator.shouldSkipArrayStructuralReconcile(yArray)).toBe(true);
-
-      coordinator.clearArraysWithDeltaDuringSync();
-      expect(coordinator.shouldSkipArrayStructuralReconcile(yArray)).toBe(
-        false,
-      );
-    });
-
-    it("only marked arrays return true for shouldSkip", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-      const yArray1 = new Y.Array();
-      const yArray2 = new Y.Array();
-
-      coordinator.setArraysWithDeltaDuringSync([yArray1]);
-
-      expect(coordinator.shouldSkipArrayStructuralReconcile(yArray1)).toBe(
-        true,
-      );
-      expect(coordinator.shouldSkipArrayStructuralReconcile(yArray2)).toBe(
-        false,
-      );
-    });
-
-    it("can handle empty array set", () => {
-      const doc = new Y.Doc();
-      const coordinator = new ValtioYjsCoordinator(doc);
-      const yArray = new Y.Array();
-
-      coordinator.setArraysWithDeltaDuringSync([]);
-
-      expect(coordinator.shouldSkipArrayStructuralReconcile(yArray)).toBe(
-        false,
-      );
+      expect(coordinator.state.reconciling).toBeNull();
     });
   });
 

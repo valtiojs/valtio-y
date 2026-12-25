@@ -333,14 +333,6 @@ export function getYDoc(target: unknown): import("yjs").Doc | undefined {
   return (target as { doc?: import("yjs").Doc | undefined })?.doc;
 }
 
-/**
- * Type-safe helper to call Y.js toJSON method.
- */
-export function yTypeToJSON(target: unknown): unknown {
-  const json = (target as { toJSON?: () => unknown })?.toJSON?.();
-  return json ?? undefined;
-}
-
 // ============================================================================
 // Utility Type Predicates
 // ============================================================================

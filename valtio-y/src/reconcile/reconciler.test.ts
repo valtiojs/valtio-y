@@ -1,14 +1,11 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { createYjsProxy } from "../index";
-import {
-  reconcileValtioMap,
-  reconcileValtioArray,
-  reconcileValtioArrayWithDelta,
-} from "./reconciler";
+import { getOrCreateValtioProxy } from "../bridge/valtio-bridge";
+import { reconcileValtioMap, reconcileValtioArray } from "./reconciler";
 import { ValtioYjsCoordinator } from "../core/coordinator";
 
-describe("Reconciler: map/array/delta", () => {
+describe("Reconciler: map/array", () => {
   it("map reconciliation: add, delete, update primitives", async () => {
     const doc = new Y.Doc();
     const yMap = doc.getMap("root");
@@ -27,24 +24,18 @@ describe("Reconciler: map/array/delta", () => {
     coordinator.state.yTypeToValtioProxy.set(yMap, proxy);
     coordinator.state.valtioProxyToYType.set(proxy, yMap);
 
-    reconcileValtioMap(coordinator, yMap, doc, (fn) =>
-      coordinator.withReconcilingLock(fn),
-    );
+    reconcileValtioMap(coordinator, yMap);
     expect(proxy.a).toBe(1);
     expect(proxy.b).toBe(2);
 
     // Delete a key in Y and reconcile
     yMap.delete("a");
-    reconcileValtioMap(coordinator, yMap, doc, (fn) =>
-      coordinator.withReconcilingLock(fn),
-    );
+    reconcileValtioMap(coordinator, yMap);
     expect("a" in proxy).toBe(false);
 
     // Update a primitive value in Y and reconcile
     yMap.set("b", 3);
-    reconcileValtioMap(coordinator, yMap, doc, (fn) =>
-      coordinator.withReconcilingLock(fn),
-    );
+    reconcileValtioMap(coordinator, yMap);
     expect(proxy.b).toBe(3);
   });
 
@@ -60,31 +51,30 @@ describe("Reconciler: map/array/delta", () => {
     coordinator.state.valtioProxyToYType.set(proxy, yArr);
 
     yArr.push([10]);
-    reconcileValtioArray(coordinator, yArr, doc, (fn) =>
-      coordinator.withReconcilingLock(fn),
-    );
+    reconcileValtioArray(coordinator, yArr);
     expect(proxy).toHaveLength(1);
     expect(proxy[0]).toBe(10);
   });
 
-  it("delta reconciliation: splice via delta applies to proxy", async () => {
+  it.each([
+    [[1, 9, 8, 4]],
+    [[1, 9, 2, 3]],
+    [[0, 1, 2, 3, 4]],
+    [[4, 3, 2, 1]],
+    [[2, 2, 2, 2, 2]],
+    [[]],
+  ])("turns the list [1, 2, 3, 4] into %j", (items) => {
     const doc = new Y.Doc();
     const yArr = doc.getArray<unknown>("arr");
     yArr.insert(0, [1, 2, 3, 4]);
-    const { proxy } = createYjsProxy<number[]>(doc, {
-      getRoot: (d) => d.getArray("arr"),
-    });
+    const coordinator = new ValtioYjsCoordinator(doc);
+    const proxy = getOrCreateValtioProxy(coordinator, yArr);
 
-    const coordinator = new ValtioYjsCoordinator(doc, "debug");
-    coordinator.state.yTypeToValtioProxy.set(yArr, proxy);
-    coordinator.state.valtioProxyToYType.set(proxy, yArr);
+    yArr.delete(0, 4);
+    yArr.insert(0, items);
+    reconcileValtioArray(coordinator, yArr);
 
-    // Simulate delta: retain 1, delete 2, insert [9, 8] => [1, 9, 8, 4]
-    const delta = [{ retain: 1 }, { delete: 2 }, { insert: [9, 8] }];
-    reconcileValtioArrayWithDelta(coordinator, yArr, doc, delta, (fn) =>
-      coordinator.withReconcilingLock(fn),
-    );
-    expect(proxy).toEqual([1, 9, 8, 4]);
+    expect(proxy).toEqual(items);
   });
 
   it("reconciliation correctly materializes empty nested containers", async () => {
@@ -103,9 +93,7 @@ describe("Reconciler: map/array/delta", () => {
     yRoot.set("emptyContainer", emptyMap);
     yRoot.set("emptyList", emptyArray);
 
-    reconcileValtioMap(coordinator, yRoot, doc, (fn) =>
-      coordinator.withReconcilingLock(fn),
-    );
+    reconcileValtioMap(coordinator, yRoot);
 
     expect(typeof proxy.emptyContainer).toBe("object");
     expect(Array.isArray(proxy.emptyList)).toBe(true);
@@ -133,9 +121,7 @@ describe("Reconciler: map/array/delta", () => {
     coordinator.state.yTypeToValtioProxy.set(yRoot, proxy);
     coordinator.state.valtioProxyToYType.set(proxy, yRoot);
 
-    reconcileValtioMap(coordinator, yRoot, doc, (fn) =>
-      coordinator.withReconcilingLock(fn),
-    );
+    reconcileValtioMap(coordinator, yRoot);
 
     const parentProxy = (proxy as Record<string, unknown>)["parent"] as Record<
       string,
@@ -156,30 +142,5 @@ describe("Reconciler: map/array/delta", () => {
         (yRoot.get("parent") as Y.Map<unknown>).get("child") as Y.Array<unknown>
       ).toJSON(),
     ).toEqual([1]);
-  });
-
-  it("array delta with multiple retains/inserts/deletes reconciles correctly", async () => {
-    const doc = new Y.Doc();
-    const yArr = doc.getArray<unknown>("arr");
-    yArr.insert(0, [1, 2, 3, 4]);
-    const { proxy } = createYjsProxy<number[]>(doc, {
-      getRoot: (d) => d.getArray("arr"),
-    });
-
-    const coordinator = new ValtioYjsCoordinator(doc, "debug");
-    coordinator.state.yTypeToValtioProxy.set(yArr, proxy);
-    coordinator.state.valtioProxyToYType.set(proxy, yArr);
-
-    // [{ retain: 1 }, { insert: [9] }, { retain: 2 }, { delete: 1 }] => [1, 9, 2, 3]
-    const delta = [
-      { retain: 1 },
-      { insert: [9] },
-      { retain: 2 },
-      { delete: 1 },
-    ];
-    reconcileValtioArrayWithDelta(coordinator, yArr, doc, delta, (fn) =>
-      coordinator.withReconcilingLock(fn),
-    );
-    expect(proxy).toEqual([1, 9, 2, 3]);
   });
 });

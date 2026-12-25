@@ -27,15 +27,13 @@ export class PostTransactionQueue {
   }
 
   /**
-   * Execute all queued callbacks within the provided lock function.
-   *
-   * @param withLock - Function that wraps each callback with reconciliation lock
+   * Execute all queued callbacks.
    *
    * Each callback is executed independently - errors are logged but don't prevent
    * subsequent callbacks from running. This ensures that upgrade errors don't
    * break data operations.
    */
-  flush(withLock: (fn: () => void) => void): void {
+  flush(): void {
     const tasks = this.tasks;
     this.tasks = []; // Clear for next batch
 
@@ -47,7 +45,7 @@ export class PostTransactionQueue {
 
     for (const task of tasks) {
       try {
-        withLock(task);
+        task();
       } catch (err) {
         // Log but don't rethrow - we want to continue processing remaining tasks
         // This is intentional: upgrade errors shouldn't break data operations

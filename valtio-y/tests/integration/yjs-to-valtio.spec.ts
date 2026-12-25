@@ -1,9 +1,13 @@
 /* eslint @typescript-eslint/no-explicit-any: "off" */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { subscribe } from "valtio/vanilla";
 import * as Y from "yjs";
 import { createYjsProxy } from "../../src/index";
-import type { LooseRecord } from "../helpers/test-helpers";
+import {
+  createRelayedProxiesMapRoot,
+  type LooseRecord,
+} from "../helpers/test-helpers";
 
 const waitMicrotask = () => Promise.resolve();
 
@@ -252,5 +256,98 @@ describe("Integration 2A: Yjs → Valtio (Remote Change Simulation)", () => {
     await waitMicrotask();
     expect(userProxy.name).toBe(undefined);
     expect("name" in userProxy).toBe(false);
+  });
+});
+
+describe("A change by another user", () => {
+  type State = { title: string; list: { id: number }[]; count: number };
+
+  function createUsers() {
+    const users = createRelayedProxiesMapRoot<State>();
+    users.bootstrapA({ title: "", list: [{ id: 1 }, { id: 2 }], count: 2 });
+    return users;
+  }
+
+  it("only touches what has changed", () => {
+    const { docB, proxyA } = createUsers();
+    const readMap = vi.spyOn(Y.Map.prototype, "get");
+    const readList = vi.spyOn(Y.Array.prototype, "toArray");
+
+    docB.getMap("root").set("title", "new");
+    const reads = [readMap.mock.calls.length, readList.mock.calls.length];
+    vi.restoreAllMocks();
+
+    expect(proxyA.title).toBe("new");
+    // The title, once for each user, and not the list
+    expect(reads).toEqual([2, 0]);
+  });
+
+  it("does not swallow what a synchronous subscriber writes elsewhere", async () => {
+    const { docA, docB, proxyA, proxyB } = createUsers();
+    subscribe(proxyA.list, () => (proxyA.count = proxyA.list.length), true);
+
+    proxyB.list.push({ id: 3 });
+    await waitMicrotask();
+    await waitMicrotask();
+
+    expect(proxyA.count).toBe(3);
+    expect(docA.getMap("root").get("count")).toBe(3);
+    expect(docB.getMap("root").get("count")).toBe(3);
+  });
+
+  it("does not swallow what a synchronous subscriber writes to the same object", async () => {
+    const { docB, proxyA, proxyB } = createUsers();
+    subscribe(proxyA, () => (proxyA.count = proxyA.title.length), true);
+
+    proxyB.title = "four";
+    await waitMicrotask();
+    await waitMicrotask();
+
+    expect(proxyA.count).toBe(4);
+    expect(docB.getMap("root").get("count")).toBe(4);
+  });
+});
+
+describe("A list that the app changes while a change to it is reported", () => {
+  function createList(items: unknown[]) {
+    const doc = new Y.Doc();
+    const yArray = doc.getArray<unknown>("list");
+    yArray.push(items);
+    const { proxy } = createYjsProxy<unknown[]>(doc, { getRoot: () => yArray });
+    return { yArray, proxy };
+  }
+
+  it("keeps its order when an observer removes an item", () => {
+    const { yArray, proxy } = createList([1, 2, 3]);
+    yArray.observe(() => {
+      if (yArray.length > 3) yArray.delete(0, yArray.length - 3);
+    });
+
+    yArray.push([4]);
+
+    expect(yArray.toJSON()).toEqual([2, 3, 4]);
+    expect(proxy).toEqual([2, 3, 4]);
+  });
+
+  it("gets an item that an observer adds only once", () => {
+    const { yArray, proxy } = createList([1]);
+    yArray.observe(() => {
+      if (yArray.length === 2) yArray.push(["last"]);
+    });
+
+    yArray.insert(0, [0]);
+
+    expect(proxy).toEqual([0, 1, "last"]);
+  });
+
+  it("gets the items of a bootstrap in a larger transaction only once", () => {
+    const doc = new Y.Doc();
+    const { proxy, bootstrap } = createYjsProxy<number[]>(doc, {
+      getRoot: (d) => d.getArray("list"),
+    });
+
+    doc.transact(() => bootstrap([1, 2]));
+
+    expect(proxy).toEqual([1, 2]);
   });
 });

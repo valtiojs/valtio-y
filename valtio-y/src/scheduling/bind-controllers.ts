@@ -1,6 +1,6 @@
 import type { ValtioYjsCoordinator } from "../core/coordinator";
 import type { AnySharedType } from "../core/synchronization-state";
-import { isYMap, isYSharedContainer } from "../core/guards";
+import { isYSharedContainer } from "../core/guards";
 import { isInDocument } from "../core/types";
 import type { PostTransactionQueue } from "./post-transaction-queue";
 
@@ -16,7 +16,6 @@ export function bindControllers(
   coordinator: ValtioYjsCoordinator,
   newTypes: readonly AnySharedType[],
   postQueue: PostTransactionQueue,
-  withReconcilingLock: (fn: () => void) => void,
 ): void {
   const { state } = coordinator;
   const containersOfCopies = new Set<AnySharedType>();
@@ -39,18 +38,6 @@ export function bindControllers(
   }
 
   for (const container of containersOfCopies) {
-    if (isYMap(container)) {
-      coordinator.requestMapStructuralFinalize(
-        container,
-        postQueue,
-        withReconcilingLock,
-      );
-    } else {
-      coordinator.requestArrayStructuralFinalize(
-        container,
-        postQueue,
-        withReconcilingLock,
-      );
-    }
+    coordinator.requestStructuralFinalize(container, postQueue);
   }
 }

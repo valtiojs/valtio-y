@@ -106,7 +106,7 @@ const { proxy: chat } = createYjsProxy(doc, {
 
 // Each proxy is independent
 todos.push({ id: 1, text: "Buy milk" });
-users.set("alice", { name: "Alice" });
+users.alice = { name: "Alice" };
 chat.push({ user: "alice", message: "Hello!" });
 ```
 

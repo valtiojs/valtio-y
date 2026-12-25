@@ -1,27 +1,14 @@
 // Synchronizer layer
 //
 // Responsibility:
-// - Listen to Yjs deep events and trigger reconciliation.
-// - Ignore transactions with our origin (VALTIO_Y_ORIGIN) to prevent loops.
-// - For each deep event, walk up to the nearest materialized ancestor and
-//   reconcile that container to support lazy materialization.
-import * as Y from "yjs";
-import { VALTIO_Y_ORIGIN } from "./core/constants";
-import {
-  reconcileValtioMap,
-  reconcileValtioArray,
-  reconcileValtioArrayWithDelta,
-} from "./reconcile/reconciler";
-import type { YSharedContainer, YArrayDelta } from "./core/yjs-types";
+// - Listen to Yjs deep events and bring the state in line with the document.
+// - Ignore the transactions of this instance, because the state has their changes already.
+import type * as Y from "yjs";
+import { reconcileContainer } from "./reconcile/reconciler";
+import type { YSharedContainer } from "./core/yjs-types";
 import type { ValtioYjsCoordinator } from "./core/coordinator";
 import { getValtioProxyForYType } from "./bridge/valtio-bridge";
-import { isYArrayEvent } from "./core/yjs-events";
-import { isYArray, isYMap, isYSharedContainer } from "./core/guards";
-// Synchronization strategy
-//
-// We use `observeDeep` on the chosen root container to detect any changes below.
-// For each event, we determine the nearest materialized ancestor (boundary)
-// and reconcile only that ancestor. This ensures correctness and performance.
+import { isYMapEvent } from "./core/yjs-events";
 
 /**
  * Sets up a one-way listener from Yjs to Valtio.
@@ -30,94 +17,42 @@ import { isYArray, isYMap, isYSharedContainer } from "./core/guards";
  */
 export function setupSyncListener(
   coordinator: ValtioYjsCoordinator,
-  doc: Y.Doc,
-  yRoot: Y.Map<unknown> | Y.Array<unknown>,
+  yRoot: YSharedContainer,
 ): () => void {
   const handleDeep = (
     events: Y.YEvent<Y.AbstractType<unknown>>[],
     transaction: Y.Transaction,
   ) => {
-    if (transaction.origin === VALTIO_Y_ORIGIN) {
-      return;
-    }
-    coordinator.logger.debug("[sync] deep", {
-      events: events.map((e) => ({
-        target: e.target.constructor.name,
-        path: (e.path ?? []).slice(),
-        isArray: isYArray(e.target),
-        isMap: isYMap(e.target),
+    // Not checked by origin: other instances on this document use the same one, and so do apps that
+    // want their own changes to be undoable.
+    if (coordinator.isOwnTransaction(transaction)) return;
+    coordinator.logger.debug("[sync] deep", () => ({
+      events: events.map(({ path, target }) => ({
+        target: target.constructor.name,
+        path: path.slice(),
       })),
-    });
-    // Two-phase strategy:
-    // 1) Reconcile materialized ancestor boundaries to ensure structure and
-    //    materialize any newly introduced child controllers.
-    // 2) Apply granular array deltas to the actual array targets after their
-    //    parents are materialized in phase 1.
-    const boundaries = new Set<YSharedContainer>();
-    const arrayTargetToDelta = new Map<Y.Array<unknown>, YArrayDelta>();
+    }));
+
+    // For a Y.Map the event says which keys to look at. No keys means all of them.
+    const changes = new Map<YSharedContainer, Set<string> | undefined>();
     for (const event of events) {
-      const targetContainer = isYSharedContainer(event.target)
-        ? (event.target as YSharedContainer)
-        : null;
-      let boundary: YSharedContainer | null = targetContainer;
-      while (boundary && !getValtioProxyForYType(coordinator, boundary)) {
-        const parent = boundary.parent as
-          | Y.AbstractType<unknown>
-          | Y.Doc
-          | null;
-        boundary =
-          parent && isYSharedContainer(parent)
-            ? (parent as YSharedContainer)
-            : null;
+      let container = event.target as YSharedContainer;
+      // If it has no controller yet, the next container above that has one gets the missing ones.
+      while (
+        container !== yRoot &&
+        !getValtioProxyForYType(coordinator, container)
+      ) {
+        container = container.parent as YSharedContainer;
       }
-      if (!boundary) {
-        boundary = yRoot;
-      }
-      // Phase 1 target: boundary
-      boundaries.add(boundary);
-      // Record array delta by direct target (phase 2). A list that has no controller yet gets one in
-      // phase 1, and that one starts out with the new content.
-      if (boundary === targetContainer && isYArrayEvent(event)) {
-        if (event.changes.delta && event.changes.delta.length > 0) {
-          arrayTargetToDelta.set(
-            event.target as unknown as Y.Array<unknown>,
-            event.changes.delta,
-          );
-        }
-      }
+      const isTarget = container === event.target;
+      // Yjs reports a container before what is nested in it, so this can replace the keys of one.
+      changes.set(
+        container,
+        isTarget && isYMapEvent(event) ? event.keysChanged : undefined,
+      );
     }
-    // Phase 1: boundaries first (parents before children)
-    const arraysWithDelta = new Set(arrayTargetToDelta.keys());
-    // Inform context to skip structural reconcile for arrays that have deltas in this sync pass
-    coordinator.setArraysWithDeltaDuringSync(arraysWithDelta);
-    try {
-      for (const container of boundaries) {
-        if (isYMap(container)) {
-          reconcileValtioMap(coordinator, container, doc, (fn) =>
-            coordinator.withReconcilingLock(fn),
-          );
-        } else if (isYArray(container)) {
-          // Structural reconcile will internally check context.shouldSkipArrayStructuralReconcile
-          reconcileValtioArray(coordinator, container, doc, (fn) =>
-            coordinator.withReconcilingLock(fn),
-          );
-          // Ensure that direct array targets with deltas still get a boundary reconcile after deltas too
-          // by scheduling a post-task via the context (apply layer already posts reconciles; this is extra safety).
-        }
-        // Note: If collaborative text/XML support returns in the future,
-        // those Y.js leaf types remain non-container values and don't need reconciliation here.
-      }
-      // Phase 2: apply granular array deltas to direct targets
-      for (const [arr, delta] of arrayTargetToDelta) {
-        if (delta && delta.length > 0) {
-          reconcileValtioArrayWithDelta(coordinator, arr, doc, delta, (fn) =>
-            coordinator.withReconcilingLock(fn),
-          );
-        }
-      }
-    } finally {
-      // Clear skip set for next sync pass (guaranteed cleanup even on error)
-      coordinator.clearArraysWithDeltaDuringSync();
+    for (const [container, keys] of changes) {
+      reconcileContainer(coordinator, container, keys);
     }
   };
 

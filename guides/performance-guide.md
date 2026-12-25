@@ -83,7 +83,7 @@ state.users = Array(10000).fill({ name: "User", data: {...} });
 **How it works:**
 
 - **Local changes**: Plain objects → Valtio proxies → Y types (batched in single transaction)
-- **Remote sync**: Uses "nearest materialized ancestor" strategy - only changed subtrees get new proxies
+- **Remote sync**: Only the objects and lists that changed are updated, however large the rest of the document is
 - **Stable references**: Each Y type maps to one cached proxy (WeakMap), preventing duplicate proxy creation
 
 **Benefits:**

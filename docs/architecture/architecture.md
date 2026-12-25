@@ -29,7 +29,7 @@ Public API (bridge)  Controller Proxy Layer (how)   Synchronization Layer       
 
 - Public API Layer (the bridge entrypoint): `createYjsProxy(doc, { getRoot })` creates the root controller proxy (the Valtio proxy for the chosen Y root), instantiates a coordinator to orchestrate all components, sets up sync, and returns `{ proxy, dispose, bootstrap }`.
 - Controller Layer: A tree of Valtio proxies mirrors `Y.Map`/`Y.Array`. Local mutations enqueue direct-child ops into the coordinator's Write Scheduler; the scheduler flushes them in one `doc.transact(…, VALTIO_Y_ORIGIN)` per microtask.
-- Synchronization Layer: A root-scoped deep observer (`yRoot.observeDeep`) handles inbound updates. It ignores library-origin transactions and reconciles the nearest materialized ancestor for each event.
+- Synchronization Layer: A root-scoped deep observer (`yRoot.observeDeep`) handles inbound updates. It ignores the instance's own transactions and updates the controller proxies of the containers that changed.
 - Type Conversion Layer: Pure utilities convert plain JS data to Yjs types and vice versa.
 
 ## Key Components and Their Roles
@@ -42,7 +42,7 @@ Public API (bridge)  Controller Proxy Layer (how)   Synchronization Layer       
 
 - `SynchronizationState` (`valtio-y/src/core/synchronization-state.ts`):
   - Pure data holder with no dependencies, encapsulates all per-instance state.
-  - Manages caches (`yTypeToValtioProxy`, `valtioProxyToYType`), a reconciliation lock (`isReconciling`), and whether syncing has stopped (`isDisposed`).
+  - Manages caches (`yTypeToValtioProxy`, `valtioProxyToYType`), a reconciliation lock (`reconciling`), and whether syncing has stopped (`isDisposed`).
   - Prevents global state leakage; supports multiple independent instances.
 
 - `WriteScheduler` (within coordinator):
@@ -63,15 +63,14 @@ Public API (bridge)  Controller Proxy Layer (how)   Synchronization Layer       
 
 - Synchronizer (`setupSyncListener`) (`valtio-y/src/synchronizer.ts`):
   - Listens via `yRoot.observeDeep`.
-  - Skips transactions with our origin to avoid feedback loops.
-  - Two-phase reconciliation on inbound changes:
-    1) Walk `.parent` to find the nearest materialized ancestor (boundary) and reconcile it to ensure structure and controller materialization.
-    2) Apply granular array deltas to direct array targets after parents are materialized. Arrays with recorded deltas are skipped in phase 1 to avoid double-application.
+  - Skips the transactions that this instance made. It does not go by their origin, because other instances on the same document use the same one.
+  - Updates the containers that Yjs reports as changed. For a map, it only looks at the changed keys.
+  - If a container has no controller proxy yet, the next container above that has one is updated, which creates the missing ones.
 
 - Reconciler (`reconcileValtioMap`, `reconcileValtioArray`) (`valtio-y/src/reconcile/reconciler.ts`):
-  - Ensures the Valtio proxy structure matches the Yjs structure, creating missing keys/items and controller proxies for nested Y types, deleting extras, and updating primitive values.
+  - Brings a controller proxy in line with its Y type. Nested Y types that are new get a controller proxy with their whole content.
+  - Only touches the container itself, so a small change stays cheap in a large document.
   - Works with the coordinator to access state caches and logging.
-  - Solves lazy materialization for remote changes: newly created Y objects become visible in Valtio proxies on demand.
 
 ## Public API Overview
 

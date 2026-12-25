@@ -11,6 +11,7 @@ import { isYSharedContainer } from "../core/guards";
 import { isInDocument, isPlainObject } from "../core/types";
 import type { PostTransactionQueue } from "./post-transaction-queue";
 import { repeatChanges } from "./match-items";
+import { readItems } from "../utils/read-items";
 
 /**
  * Writes the local changes of each list to its Y.Array.
@@ -25,7 +26,6 @@ export function applyArrayChanges(
   changes: Map<Y.Array<unknown>, PendingArrayChange>,
   newTypes: AnySharedType[],
   postQueue: PostTransactionQueue,
-  withReconcilingLock: (fn: () => void) => void,
 ): void {
   for (const [yArray, { base }] of changes) {
     const items = coordinator.state.yTypeToValtioProxy.get(yArray);
@@ -33,12 +33,8 @@ export function applyArrayChanges(
     // new list need nothing here, because it is written with what it holds by then.
     if (!Array.isArray(items) || !isInDocument(yArray)) continue;
 
-    applyItems(coordinator, yArray, base, items, newTypes);
-    coordinator.requestArrayStructuralFinalize(
-      yArray,
-      postQueue,
-      withReconcilingLock,
-    );
+    applyItems(coordinator, yArray, base, readItems(items), newTypes);
+    coordinator.requestStructuralFinalize(yArray, postQueue);
   }
 }
 

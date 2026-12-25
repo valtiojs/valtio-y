@@ -7,7 +7,7 @@
   - observeDeep / observe: granular events but problematic for lazy materialization; listeners do not exist on unmaterialized nodes and require walking parents manually.
   - afterTransaction: global visibility; naïvely reconciling everything would be slow.
 - Decision: Use `yRoot.observeDeep`.
-- Rationale: Naturally scopes to the chosen root, preserves lazy materialization by walking to the nearest materialized ancestor, and avoids global reconciliation. A future switchable adapter can leverage `changedParentTypes` for very large docs.
+- Rationale: Naturally scopes to the chosen root, avoids global reconciliation. A future switchable adapter can leverage `changedParentTypes` for very large docs.
 
 ## 2) Many Proxies (Controller Proxy Tree) vs Single Snapshot Proxy
 
@@ -77,8 +77,9 @@
 - Options:
   - Rely solely on Yjs origin checks: prevents the synchronizer from acting on our own Y transactions, but does not stop controller-proxy listeners from creating new Y transactions in response to reconciler writes.
   - Add a reconciliation lock at the Valtio layer: mark a critical section so controller-proxy subscriptions no-op while the reconciler mutates the proxy.
-- Decision: Use a reconciliation lock (`withReconcilingLock`).
-- Rationale: Separates responsibilities and keeps flows one-way during inbound updates. The origin guard stops Yjs-level echo; the lock stops Valtio-level reflection. Together they avoid feedback loops, reduce redundant writes/relay traffic, and ensure deterministic, cheap reconciliation.
+- Decision: Use a reconciliation lock (`withReconcilingLock`) for the one controller proxy that is being changed.
+- Rationale: Separates responsibilities and keeps flows one-way during inbound updates. Skipping the instance's own transactions stops Yjs-level echo; the lock stops Valtio-level reflection. Together they avoid feedback loops, reduce redundant writes/relay traffic, and ensure deterministic, cheap reconciliation.
+- Consequence: The lock is not global. A synchronous subscriber of the app can write to the state while an inbound change is applied, for example to keep a count up to date, and that is synced like any other write. The exception is a list: while it is being changed, its own synchronous subscribers must not change it too.
 
 ## 8) Array Changes: Compare Lists Instead of Replaying Index Writes
 
@@ -95,17 +96,19 @@
   - A moved item is deleted and inserted again, because Yjs has no move operation. When two users move the same item at the same time, it ends up in both places. Applications with high-frequency concurrent reordering should consider fractional indexing.
   - Equal primitive values cannot be told apart. They are matched in order.
 
-## 9) Two-phase Y→Valtio reconciliation with delta-aware arrays
+## 9) Y→Valtio: Which Part of the State to Update
 
-- Problem: Nested array updates could be applied twice when reconciling both ancestor structure and direct array deltas in the same tick; also, children might be missing controllers when deltas arrive.
-- Decision:
-  - Phase 1: Reconcile the nearest materialized ancestor boundary to ensure parent structure and to materialize any newly introduced child controllers.
-  - Phase 2: Apply granular Y.Array deltas only to the direct event targets. If an array has a recorded delta, skip its coarse structural reconcile in Phase 1. An array that gets its controller only in Phase 1 already starts with the new content, so its delta is not applied.
-- Rationale: Prevents double-application, preserves identity, and ensures child controllers exist before deltas are applied.
+- Problem: An inbound change must reach the right controller proxies exactly once, and a small change must stay cheap in a large document.
+- Options:
+  - Compare the nearest container that has a controller proxy with everything below it. This also repairs differences that have other causes. But one changed key at the top walks through the whole document.
+  - Repeat exactly what Yjs reports: the changed keys of a map, or the delta of a list. The positions in a delta are only right if the list has not changed since. An `observe` handler of the app can change it once more before the synchronizer is called, and then items end up in the wrong place or twice.
+  - Use the events to find out what has changed, and take the values from the document.
+- Decision: Look only at what Yjs reports as changed, and bring it in line with the document as it is now. For a map, these are the changed keys. A list is compared with the `Y.Array` as a whole, and what lies between the first and the last difference is replaced.
+- Rationale: Yjs reports every container that changed. One that is new in a transaction is not reported itself, because it arrives with its parent, and then it gets a controller proxy with its whole content. Taking the values from the document means that nothing can be applied twice.
 - Consequences:
-  - Better performance (coarse array splices avoided when delta is present).
-  - Deterministic ordering and fewer observer churns.
-  - Clear separation of concerns: structure first, then deltas.
+  - The cost of a change does not depend on the size of the rest of the document.
+  - Nothing repairs a missed change later on. So only the instance's own transactions are skipped, not every transaction with the library's origin: other instances on the same document use the same origin, and so do apps that want their own changes to be undoable.
+  - A container can still have no controller proxy when it changes, for example a copy that an `update` handler edits right after it was written. Then the next container above that has one is updated, which creates the missing ones.
 
 ## 10) Validation and Rollback on Assignment Errors
 

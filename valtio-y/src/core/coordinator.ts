@@ -9,11 +9,8 @@ import { applyMapDeletes, applyMapSets } from "../scheduling/map-apply";
 import { applyArrayChanges } from "../scheduling/array-apply";
 import { bindControllers } from "../scheduling/bind-controllers";
 import { repeatLateEdits } from "../scheduling/late-edits";
-import {
-  reconcileValtioArray,
-  reconcileValtioMap,
-} from "../reconcile/reconciler";
-import { getYDoc } from "./types";
+import { reconcileContainer } from "../reconcile/reconciler";
+import type { AnySharedType } from "./synchronization-state";
 import type { PendingArrayChange } from "../scheduling/batch-types";
 import type { PostTransactionQueue } from "../scheduling/post-transaction-queue";
 
@@ -54,8 +51,8 @@ export class ValtioYjsCoordinator {
         repeatLateEdits(this);
       },
 
-      applyArrayChanges: (changes, newTypes, queue, withLock) => {
-        applyArrayChanges(this, changes, newTypes, queue, withLock);
+      applyArrayChanges: (changes, newTypes, queue) => {
+        applyArrayChanges(this, changes, newTypes, queue);
       },
 
       applyMapDeletes: (deletes) => {
@@ -66,12 +63,8 @@ export class ValtioYjsCoordinator {
         applyMapSets(sets, newTypes, this);
       },
 
-      bindControllers: (newTypes, queue, withLock) => {
-        bindControllers(this, newTypes, queue, withLock);
-      },
-
-      withReconcilingLock: (fn) => {
-        this.withReconcilingLock(fn);
+      bindControllers: (newTypes, queue) => {
+        bindControllers(this, newTypes, queue);
       },
     };
 
@@ -83,25 +76,17 @@ export class ValtioYjsCoordinator {
   // ===== Coordination Methods =====
 
   /**
-   * Execute a function while holding the reconciling lock.
-   * This prevents Valtio changes from being reflected back to Yjs during reconciliation.
-   *
-   * IMPORTANT: This lock is recursion-safe. It saves and restores the previous lock state,
-   * allowing nested reconciliation calls to work correctly. For example:
-   * - Outer reconciliation sets isReconciling = true
-   * - Nested reconciliation saves previous=true, sets isReconciling=true (no-op), executes, restores to true
-   * - Outer reconciliation continues with isReconciling=true, then finally restores to original state
-   *
-   * This design is critical for nested structure reconciliation where a parent map/array
-   * reconciliation may trigger child reconciliations.
+   * Changes a controller to match the document, without writing that back. Only this controller is
+   * locked. A subscriber of the app that is called in the meantime can write to the others, and those
+   * changes have to be synced.
    */
-  withReconcilingLock(fn: () => void): void {
-    const previous = this.state.isReconciling;
-    this.state.isReconciling = true;
+  withReconcilingLock(controller: object, fn: () => void): void {
+    const previous = this.state.reconciling;
+    this.state.reconciling = controller;
     try {
       fn();
     } finally {
-      this.state.isReconciling = previous;
+      this.state.reconciling = previous;
     }
   }
 
@@ -132,52 +117,20 @@ export class ValtioYjsCoordinator {
     return this.scheduler.getPendingArrayChange(yArray);
   }
 
+  isOwnTransaction(transaction: Y.Transaction): boolean {
+    return this.scheduler.isOwnTransaction(transaction);
+  }
+
   /** Stops writing local changes to the document. */
   dispose(): void {
     this.state.isDisposed = true;
   }
 
-  // ===== Sync Pass Helpers =====
-
-  setArraysWithDeltaDuringSync(arrays: Iterable<Y.Array<unknown>>): void {
-    this.state.setArraysWithDeltaDuringSync(arrays);
-  }
-
-  clearArraysWithDeltaDuringSync(): void {
-    this.state.clearArraysWithDeltaDuringSync();
-  }
-
-  shouldSkipArrayStructuralReconcile(arr: Y.Array<unknown>): boolean {
-    return this.state.shouldSkipArrayStructuralReconcile(arr);
-  }
-
-  requestMapStructuralFinalize(
-    yMap: Y.Map<unknown>,
+  /** Brings the controller of a container in line with it, once the transaction is over. */
+  requestStructuralFinalize(
+    container: AnySharedType,
     queue: PostTransactionQueue,
-    withReconcilingLock: (fn: () => void) => void,
   ): void {
-    const doc = getYDoc(yMap);
-    if (!doc) return;
-    this.logger.trace("[coordinator] schedule map finalize", () => ({
-      keys: Array.from(yMap.keys()),
-    }));
-    queue.enqueue(() =>
-      reconcileValtioMap(this, yMap, doc, withReconcilingLock),
-    );
-  }
-
-  requestArrayStructuralFinalize(
-    yArray: Y.Array<unknown>,
-    queue: PostTransactionQueue,
-    withReconcilingLock: (fn: () => void) => void,
-  ): void {
-    const doc = getYDoc(yArray);
-    if (!doc) return;
-    this.logger.trace("[coordinator] schedule array finalize", {
-      length: yArray.length,
-    });
-    queue.enqueue(() =>
-      reconcileValtioArray(this, yArray, doc, withReconcilingLock),
-    );
+    queue.enqueue(() => reconcileContainer(this, container));
   }
 }

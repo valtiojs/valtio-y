@@ -1,6 +1,7 @@
 import type { ArrayGap } from "../scheduling/batch-types";
 import type { ValtioYjsCoordinator } from "../core/coordinator";
 import { isRawSetMapOp, type RawValtioOperation } from "../core/types";
+import { readItems } from "../utils/read-items";
 
 /**
  * Filter out nested operations from Valtio map operations, returning only top-level changes.
@@ -20,10 +21,11 @@ export function filterMapOperations(ops: unknown[]): unknown[] {
 
 /** What a list held before the item at `index` was written or deleted. */
 export function itemsBefore(
-  items: readonly unknown[],
+  list: readonly unknown[],
   index: number,
   previous: unknown,
 ): unknown[] {
+  const items = readItems(list);
   // Without a previous item, the write added a place at the end.
   if (previous === undefined) {
     return items.slice(0, lastFilledIndex(items, index - 1) + 1);
@@ -75,7 +77,7 @@ export function undoArraySet(
   previous: unknown,
   gap: ArrayGap | undefined,
 ): void {
-  coordinator.withReconcilingLock(() => {
+  coordinator.withReconcilingLock(items, () => {
     const isInsert = gap !== undefined && index < gap.start + gap.size;
     if (!isInsert || index < gap.start) {
       if (previous === undefined) delete items[index];
@@ -101,17 +103,12 @@ export function rollbackMapChanges(
   objProxy: Record<string, unknown>,
   ops: RawValtioOperation[],
 ): void {
-  coordinator.withReconcilingLock(() => {
-    for (const op of ops) {
-      if (isRawSetMapOp(op)) {
-        const key = op[1][0];
-        const prev = op[3];
-        if (prev === undefined) {
-          delete objProxy[key];
-        } else {
-          objProxy[key] = prev;
-        }
-      }
-    }
-  });
+  for (const op of ops) {
+    if (!isRawSetMapOp(op)) continue;
+    const [, [key], , previous] = op;
+    coordinator.withReconcilingLock(objProxy, () => {
+      if (previous === undefined) delete objProxy[key];
+      else objProxy[key] = previous;
+    });
+  }
 }

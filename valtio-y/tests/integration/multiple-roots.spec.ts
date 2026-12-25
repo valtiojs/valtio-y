@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { createYjsProxy } from "../../src/index";
+import { createYjsProxy, VALTIO_Y_ORIGIN } from "../../src/index";
 import { waitMicrotask } from "../helpers/test-helpers";
 
 describe("Multiple Root Proxies", () => {
@@ -192,5 +192,42 @@ describe("Multiple Root Proxies", () => {
 
     // Clean up
     proxy2.dispose();
+  });
+
+  it("should keep proxies for the same data in sync with each other", async () => {
+    type Board = { title: string; cards: { id: number }[] };
+    const doc = new Y.Doc();
+    const getRoot = (d: Y.Doc) => d.getMap("root");
+    const first = createYjsProxy<{ board: Board }>(doc, { getRoot });
+    const second = createYjsProxy<{ board: Board }>(doc, { getRoot });
+    first.bootstrap({ board: { title: "", cards: [] } });
+    const { proxy: board } = createYjsProxy<Board>(doc, {
+      getRoot: (d) => getRoot(d).get("board") as Y.Map<unknown>,
+    });
+
+    first.proxy.board.title = "New";
+    await waitMicrotask();
+    second.proxy.board.cards.push({ id: 1 });
+    await waitMicrotask();
+    board.cards[0]!.id = 2;
+    await waitMicrotask();
+
+    const expected = { title: "New", cards: [{ id: 2 }] };
+    expect(first.proxy.board).toEqual(expected);
+    expect(second.proxy.board).toEqual(expected);
+    expect(board).toEqual(expected);
+  });
+
+  it("should see what the app writes with the origin of valtio-y", () => {
+    const doc = new Y.Doc();
+    const yMap = doc.getMap("root");
+    const { proxy } = createYjsProxy<{ count: number }>(doc, {
+      getRoot: () => yMap,
+    });
+
+    // Apps use this origin to make their own changes undoable
+    doc.transact(() => yMap.set("count", 1), VALTIO_Y_ORIGIN);
+
+    expect(proxy.count).toBe(1);
   });
 });
