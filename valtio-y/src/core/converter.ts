@@ -259,9 +259,11 @@ export function plainObjectToYType(
 
   if (Array.isArray(jsValue)) {
     const yArray = new Y.Array();
+    // This filter only skips holes. A Y.Array cannot have any.
+    const items = jsValue.filter(() => true);
     yArray.insert(
       0,
-      jsValue.map((v) => plainObjectToYType(v, state, _logger)),
+      items.map((v) => plainObjectToYType(v, state, _logger)),
     );
     return yArray;
   }

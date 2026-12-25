@@ -2,11 +2,13 @@ import * as Y from "yjs";
 import {
   getOrCreateValtioProxy,
   getValtioProxyForYType,
+  toStateValue,
 } from "../bridge/valtio-bridge";
 import type { ValtioYjsCoordinator } from "../core/coordinator";
 import { isYSharedContainer, isYArray, isYMap } from "../core/guards";
 import { yTypeToJSON } from "../core/types";
 import { ValtioYReconciliationError } from "../core/errors";
+import { unwrapProxy } from "../utils/unwrap-proxy";
 
 // Reconciler layer
 //
@@ -152,12 +154,11 @@ function hasUnwrittenChanges(
 }
 
 /**
- * Performs coarse structural reconciliation for arrays.
- * Granular delta-based reconciliation is handled by reconcileValtioArrayWithDelta().
- * This function is used when:
- * - Initial materialization of an array
- * - No delta is available (e.g., applying state vector)
- * - Structural reconciliation is needed for deeply nested arrays
+ * Brings the controller of a Y.Array in line with it.
+ *
+ * The lists are compared, instead of repeating the changes that Yjs reports. Their positions are only
+ * right if nothing has changed since, and an `observe` handler of the app can have changed the list
+ * once more by now.
  */
 export function reconcileValtioArray(
   coordinator: ValtioYjsCoordinator,
@@ -172,57 +173,30 @@ export function reconcileValtioArray(
 
   withReconcilingLock(() => {
     try {
-      // Skip structural reconcile if this array has a delta in the current sync pass
-      if (coordinator.state.shouldSkipArrayStructuralReconcile(yArray)) {
-        coordinator.logger.debug(
-          "reconcileValtioArray skipped due to pending delta",
-          {
-            yLength: yArray.length,
-            valtioLength: valtioProxy.length,
-          },
-        );
-        return;
+      const items = yArray
+        .toArray()
+        .map((item) => toStateValue(coordinator, item, doc));
+      const local = unwrapProxy(valtioProxy);
+
+      // Only what lies between the first and the last difference is replaced.
+      let start = 0;
+      let end = items.length;
+      let localEnd = local.length;
+      while (start < end && start < localEnd && items[start] === local[start]) {
+        start++;
       }
-      coordinator.logger.debug("reconcileValtioArray start", () => ({
-        yLength: yArray.length,
-        valtioLength: valtioProxy.length,
-        yJson: yTypeToJSON(yArray),
-      }));
-      const newContent = yArray.toArray().map((item) => {
-        if (isYSharedContainer(item)) {
-          return getOrCreateValtioProxy(coordinator, item, doc);
-        } else {
-          return item;
-        }
-      });
-
-      coordinator.logger.debug("reconcile array splice", newContent.length);
-      valtioProxy.splice(0, valtioProxy.length, ...newContent);
-
-      // Recursively reconcile nested containers to ensure deep materialization
-      for (const item of newContent) {
-        if (item && isYSharedContainer(item)) {
-          if (isYMap(item)) {
-            reconcileValtioMap(
-              coordinator,
-              item as Y.Map<unknown>,
-              doc,
-              withReconcilingLock,
-            );
-          } else if (isYArray(item)) {
-            reconcileValtioArray(
-              coordinator,
-              item as Y.Array<unknown>,
-              doc,
-              withReconcilingLock,
-            );
-          }
-        }
+      while (
+        end > start &&
+        localEnd > start &&
+        items[end - 1] === local[localEnd - 1]
+      ) {
+        end--;
+        localEnd--;
       }
+      if (start === end && start === localEnd) return;
 
-      coordinator.logger.debug("reconcileValtioArray end", {
-        valtioLength: valtioProxy.length,
-      });
+      coordinator.logger.debug("[reconcile] list", { start, end, localEnd });
+      valtioProxy.splice(start, localEnd - start, ...items.slice(start, end));
     } catch (err) {
       coordinator.logger.error("[reconcile] Failed to reconcile array", {
         error: err,
@@ -235,69 +209,5 @@ export function reconcileValtioArray(
         err,
       );
     }
-  });
-}
-
-/**
- * Applies a granular Yjs delta to the Valtio array proxy, avoiding full re-splices.
- * The delta format follows Yjs ArrayEvent.changes.delta: an array of ops
- * where each op is one of { retain: number } | { delete: number } | { insert: unknown[] }.
- */
-export function reconcileValtioArrayWithDelta(
-  coordinator: ValtioYjsCoordinator,
-  yArray: Y.Array<unknown>,
-  doc: Y.Doc,
-  delta: Array<{ retain?: number; delete?: number; insert?: unknown[] }>,
-  withReconcilingLock: (fn: () => void) => void = (fn) => fn(),
-): void {
-  const valtioProxy = getValtioProxyForYType(coordinator, yArray) as
-    | unknown[]
-    | undefined;
-  if (!valtioProxy || hasUnwrittenChanges(coordinator, yArray)) return;
-
-  withReconcilingLock(() => {
-    coordinator.logger.debug("reconcileValtioArrayWithDelta start", {
-      delta,
-      valtioLength: valtioProxy.length,
-    });
-
-    let position = 0;
-    let step = 0;
-    for (const d of delta) {
-      coordinator.logger.debug("delta.step", { step: step++, d, position });
-      if (d.retain && d.retain > 0) {
-        position += d.retain;
-        continue;
-      }
-      if (d.delete && d.delete > 0) {
-        const deleteCount = d.delete;
-        if (deleteCount > 0) {
-          valtioProxy.splice(position, deleteCount);
-        }
-        continue;
-      }
-      if (d.insert && d.insert.length > 0) {
-        const converted = d.insert.map((item) => {
-          if (isYSharedContainer(item)) {
-            return getOrCreateValtioProxy(coordinator, item, doc);
-          } else {
-            return item;
-          }
-        });
-        coordinator.logger.debug("delta.insert", {
-          at: position,
-          count: converted.length,
-        });
-        valtioProxy.splice(position, 0, ...converted);
-
-        position += converted.length;
-        continue;
-      }
-      // Unknown or empty op: skip
-    }
-
-    coordinator.logger.debug("reconcileValtioArrayWithDelta end", {
-      valtioLength: valtioProxy.length,
-    });
   });
 }

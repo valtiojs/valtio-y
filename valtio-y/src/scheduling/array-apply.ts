@@ -8,6 +8,8 @@ import { isYSharedContainer } from "../core/guards";
 import { isDeleted, isPlainObject } from "../core/types";
 import type { PostTransactionQueue } from "./post-transaction-queue";
 import { matchItems } from "./match-items";
+import { forEachIsolated } from "../utils/for-each-isolated";
+import { unwrapProxy } from "../utils/unwrap-proxy";
 
 /**
  * Writes the local changes of each list to its Y.Array.
@@ -23,18 +25,19 @@ export function applyArrayChanges(
   postQueue: PostTransactionQueue,
   withReconcilingLock: (fn: () => void) => void,
 ): void {
-  for (const [yArray, { base }] of changes) {
+  forEachIsolated(changes, ([yArray, { base }]) => {
     const items = coordinator.state.yTypeToValtioProxy.get(yArray);
     // The list itself can be gone: removed by someone else, or earlier in this transaction.
-    if (!Array.isArray(items) || isDeleted(yArray)) continue;
+    if (!Array.isArray(items) || isDeleted(yArray)) return;
 
-    applyItems(coordinator, yArray, base, items);
+    // If the change cannot be written, this also takes it back from the local list.
     coordinator.requestArrayStructuralFinalize(
       yArray,
       postQueue,
       withReconcilingLock,
     );
-  }
+    applyItems(coordinator, yArray, base, unwrapProxy(items));
+  });
 }
 
 function applyItems(
@@ -60,12 +63,16 @@ function applyItems(
     return 0;
   };
 
+  // New items are converted before anything is written. If that fails, the document stays as it is.
+  const writes: (() => void)[] = [];
+
   // From the end to the start, so the positions still to come stay valid.
   let localEnd = local.length;
   let deleteFrom = 0;
   let deleteCount = 0;
   const flushDeletes = () => {
-    if (deleteCount > 0) yArray.delete(deleteFrom, deleteCount);
+    const [position, count] = [deleteFrom, deleteCount];
+    if (count > 0) writes.push(() => yArray.delete(position, count));
     deleteCount = 0;
   };
   for (let index = before.length - 1; index >= -1; index--) {
@@ -90,10 +97,11 @@ function applyItems(
         }
         return yItem;
       });
-      yArray.insert(positionAfter(index), added);
+      writes.push(() => yArray.insert(positionAfter(index), added));
     }
     localEnd = localIndex;
   }
+  for (const write of writes) write();
 }
 
 /** The items of a Y.Array, each as the value that stands for it in the local list. */
@@ -113,4 +121,26 @@ export function toLocalItems(
     if (Array.isArray(item) || isPlainObject(item)) return proxy(item);
     return item;
   });
+}
+
+/**
+ * The items that a shorter length cut off from a local list. Valtio does not report them, so they are
+ * looked up in the Y.Array.
+ */
+export function itemsCutOff(
+  state: SynchronizationState,
+  yArray: Y.Array<unknown>,
+  kept: readonly unknown[],
+  count: number,
+): unknown[] {
+  // Someone else's change can have reached the Y.Array, but not the list. A container without a
+  // controller is new then. For other values, the last item that was kept tells where to look.
+  const items = toLocalItems(state, yArray).filter(
+    (item) => !isYSharedContainer(item),
+  );
+  const isCurrent = items.length === kept.length + count;
+  const start = isCurrent
+    ? kept.length
+    : items.lastIndexOf(kept[kept.length - 1]) + 1;
+  return items.slice(start, start + Math.max(count, 0));
 }
