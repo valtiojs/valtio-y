@@ -180,12 +180,15 @@ export function validateDeepForSharedState(jsValue: unknown): void {
  * Recursively converts a plain JavaScript object/array (or primitive) into Yjs shared types.
  * Enforces re-parenting restrictions for collaborative objects.
  *
+ * Controller proxies are converted like plain objects, also when they have a Y type already: Yjs can
+ * neither move a type nor use it in two places.
+ *
  * IMPORTANT: This function assumes input is pre-validated at trust boundaries.
  * Callers MUST call validateDeepForSharedState() before calling this function.
  * Defensive checks remain for fundamentally invalid types as a fail-safe.
  *
  * @param jsValue - The JavaScript value to convert
- * @param state - Synchronization state for proxy-to-Y-type mapping
+ * @param state - Synchronization state, which remembers what each new Y type was written from
  * @param _logger - Logger instance (currently unused, reserved for future debugging)
  */
 export function plainObjectToYType(
@@ -229,40 +232,19 @@ export function plainObjectToYType(
     return jsValue;
   }
 
-  // If this is one of our controller proxies, return the underlying Y type if it has no parent,
-  // otherwise clone it to prevent re-parenting
-  if (typeof jsValue === "object" && state.valtioProxyToYType.has(jsValue)) {
-    const underlyingYType = state.valtioProxyToYType.get(jsValue)!;
-    // Check if the Y type is already attached to a document
-    if (isYAbstractType(underlyingYType)) {
-      if (!isYSharedContainer(underlyingYType)) {
-        throw new ValtioYValidationError(
-          ERROR_UNSUPPORTED_Y_TYPE,
-          underlyingYType,
-          "unsupported-y-type",
-        );
-      }
-      const yType = underlyingYType as Y.AbstractType<unknown>;
-      if (yType.parent !== null) {
-        // Y type is already in a document - clone it to prevent re-parenting
-        const plainFromProxy = deepPlainFromValtioProxy(
-          jsValue as object,
-          state,
-        );
-        return plainObjectToYType(plainFromProxy, state, _logger);
-      }
-      // Y type has no parent - safe to return as-is
-      return underlyingYType;
-    }
-    return underlyingYType;
-  }
+  const convert = state.valtioProxyToYType.has(jsValue)
+    ? controllerValueToYType
+    : plainObjectToYType;
 
   if (Array.isArray(jsValue)) {
     const yArray = new Y.Array();
+    // This filter only skips holes, so `delete list[i]` removes the item.
+    const items = jsValue.filter(() => true);
     yArray.insert(
       0,
-      jsValue.map((v) => plainObjectToYType(v, state, _logger)),
+      items.map((v) => convert(v, state, _logger)),
     );
+    state.yTypeToWrittenValue.set(yArray, jsValue);
     return yArray;
   }
 
@@ -270,8 +252,9 @@ export function plainObjectToYType(
   if (isPlainObject(jsValue)) {
     const yMap = new Y.Map();
     for (const [key, value] of Object.entries(jsValue)) {
-      yMap.set(key, plainObjectToYType(value, state, _logger));
+      yMap.set(key, convert(value, state, _logger));
     }
+    state.yTypeToWrittenValue.set(yMap, jsValue);
     return yMap;
   }
 
@@ -285,28 +268,17 @@ export function plainObjectToYType(
   );
 }
 
-// Build a deep plain JS value from a Valtio controller proxy, without touching its underlying Y types.
-function deepPlainFromValtioProxy(
+/**
+ * Converts a value that a controller holds. It was validated when it was assigned, or it comes from
+ * the document. There, other Yjs clients can have put values that valtio-y does not accept, such as
+ * undefined. Moving an object must not fail because of these, so they are written as they are.
+ */
+export function controllerValueToYType(
   value: unknown,
   state: SynchronizationState,
+  logger: Logger,
 ): unknown {
-  if (value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) {
-    return value.map((v) => deepPlainFromValtioProxy(v, state));
-  }
-  // Plain object or Valtio proxy object
-  const result: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    // If nested value is a controller proxy too, recurse similarly
-    if (
-      v &&
-      typeof v === "object" &&
-      state.valtioProxyToYType.has(v as object)
-    ) {
-      result[k] = deepPlainFromValtioProxy(v, state);
-    } else {
-      result[k] = deepPlainFromValtioProxy(v, state);
-    }
-  }
-  return result;
+  return Array.isArray(value) || isPlainObject(value) || isYAbstractType(value)
+    ? plainObjectToYType(value, state, logger)
+    : value;
 }

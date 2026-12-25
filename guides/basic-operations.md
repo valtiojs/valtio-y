@@ -9,8 +9,9 @@ A practical guide to working with valtio-y state. This covers the most common op
 1. [Object Operations](#object-operations)
 2. [Array Operations](#array-operations)
 3. [Nested Structures](#nested-structures)
-4. [Working with Primitives](#working-with-primitives)
-5. [Common Patterns](#common-patterns)
+4. [Keeping References](#keeping-references)
+5. [Working with Primitives](#working-with-primitives)
+6. [Common Patterns](#common-patterns)
 
 ---
 
@@ -105,7 +106,7 @@ state.grid = [
 state.grid[0][1] = 99;
 ```
 
-**Efficient batching:** Proxies are created during transaction flush using stable references (cached in WeakMap). Batched conversion makes large datasets fast to initialize.
+**Efficient batching:** All changes of one tick are converted and written together. This makes large datasets fast to initialize.
 
 **Performance tip for loops:**
 
@@ -123,6 +124,42 @@ for (let i = 0; i < 100; i++) {
 ```
 
 This reduces property traversal overhead. See [Performance Guide](./performance-guide.md) for details.
+
+---
+
+## Keeping References
+
+You can keep an object from the state and go on using it, also after an `await` or after you moved it:
+
+```typescript
+const todo = state.todos[0];
+state.done.push(state.todos.shift()); // Moved to another list
+
+const response = await fetch("/api/title");
+todo.text = await response.text(); // Still the same todo, so this is synced
+```
+
+**Read a new object back from the state.** The state holds a copy of what you assign, and your own object stays yours:
+
+```typescript
+const defaults = { values: [] };
+state.items.a = defaults;
+const entry = state.items.a; // Keep this one, not `defaults`
+
+const response = await fetch("/api/values");
+entry.values = await response.json(); // Synced
+```
+
+`const entry = (state.items.a = { values: [] })` does not work for this: in JavaScript, it gives you the object on the right.
+
+**An object has one place in the state.** Assigning it to a second place makes a copy there. To point to an object, store its id:
+
+```typescript
+state.selected = state.todos[0]; // A copy, which later changes to the todo do not reach
+state.selectedId = state.todos[0].id; // Always the current todo
+```
+
+**References end when their object is removed**, by you or by someone else. Changes to it are not synced any more, unless you put it back into the state. The same happens when another user moves the object, because Yjs can only remove it and create it again. An object that comes back through undo or redo is a new one, too, so read it again.
 
 ---
 

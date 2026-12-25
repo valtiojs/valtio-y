@@ -1,9 +1,9 @@
 import * as Y from "yjs";
-import type { PendingMapEntry } from "./batch-types";
 import type { ValtioYjsCoordinator } from "../core/coordinator";
-import { plainObjectToYType } from "../core/converter";
-import { isDeleted } from "../core/types";
-import type { PostTransactionQueue } from "./post-transaction-queue";
+import type { AnySharedType } from "../core/synchronization-state";
+import { controllerValueToYType } from "../core/converter";
+import { isYSharedContainer } from "../core/guards";
+import { getYItemId, isInDocument } from "../core/types";
 import type { Logger } from "../core/logger";
 
 // Apply pending map deletes (keys) first for determinism
@@ -12,11 +12,9 @@ export function applyMapDeletes(
   log: Logger,
 ): void {
   for (const [yMap, keys] of mapDeletes) {
-    if (isDeleted(yMap)) continue;
+    if (!isInDocument(yMap)) continue;
     log.debug("Applying Map Deletes:", {
-      targetId: (
-        yMap as unknown as { _item?: { id?: { toString?: () => string } } }
-      )._item?.id?.toString?.(),
+      targetId: getYItemId(yMap),
       keys: Array.from(keys),
     });
     for (const key of keys) {
@@ -27,42 +25,26 @@ export function applyMapDeletes(
 
 // Apply pending map sets
 export function applyMapSets(
-  mapSets: Map<Y.Map<unknown>, Map<string, PendingMapEntry>>,
-  postQueue: PostTransactionQueue,
+  mapSets: Map<Y.Map<unknown>, Map<string, unknown>>,
+  newTypes: AnySharedType[],
   coordinator: ValtioYjsCoordinator,
-  withReconcilingLock: (fn: () => void) => void,
 ): void {
-  for (const [yMap, keyToEntry] of mapSets) {
-    if (isDeleted(yMap)) continue;
+  for (const [yMap, values] of mapSets) {
+    if (!isInDocument(yMap)) continue;
     coordinator.logger.trace("[mapApply] batch", {
-      targetId: (
-        yMap as unknown as { _item?: { id?: { toString?: () => string } } }
-      )._item?.id?.toString?.(),
-      keys: Array.from(keyToEntry.keys()),
+      targetId: getYItemId(yMap),
+      keys: Array.from(values.keys()),
     });
-    const keys = Array.from(keyToEntry.keys());
-    for (const key of keys) {
-      const entry = keyToEntry.get(key)!;
+    for (const [key, value] of values) {
       // Convert the plain value to Y type during apply phase
-      const yValue = plainObjectToYType(
-        entry.value,
+      const yValue = controllerValueToYType(
+        value,
         coordinator.state,
         coordinator.logger,
       );
       coordinator.logger.trace("[mapApply] map.set", { key });
       yMap.set(key, yValue);
-      if (entry.after) {
-        postQueue.enqueue(() => entry.after!(yValue));
-      }
+      if (isYSharedContainer(yValue)) newTypes.push(yValue);
     }
-
-    // Ensure the Valtio proxy is reconciled after setting values in the Y.Map.
-    // If future work reintroduces Y.js leaf instances (Y.Text, Y.Xml*),
-    // this keeps the proxy aligned with the concrete Y type rather than a stale reference.
-    coordinator.requestMapStructuralFinalize(
-      yMap,
-      postQueue,
-      withReconcilingLock,
-    );
   }
 }

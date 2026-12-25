@@ -1,52 +1,6 @@
-import type * as Y from "yjs";
 import type { ArrayGap } from "../scheduling/batch-types";
 import type { ValtioYjsCoordinator } from "../core/coordinator";
-import { isYSharedContainer } from "../core/guards";
-import type { YSharedContainer } from "../core/yjs-types";
-import {
-  getContainerValue,
-  setContainerValue,
-  isRawSetMapOp,
-  type RawValtioOperation,
-} from "../core/types";
-
-export type CreateControllerFn = (
-  coordinator: ValtioYjsCoordinator,
-  yValue: YSharedContainer,
-  doc: Y.Doc,
-) => unknown;
-
-/**
- * Returns a callback that upgrades a child value to a controller when the
- * scheduler applies the mutation and hands us the final Yjs value.
- */
-export function createUpgradeChildCallback(
-  coordinator: ValtioYjsCoordinator,
-  container: Record<string, unknown> | unknown[],
-  key: string | number,
-  doc: Y.Doc,
-  createController: CreateControllerFn,
-): (yValue: unknown) => void {
-  return (yValue: unknown) => {
-    if (!isYSharedContainer(yValue)) return;
-
-    const current = getContainerValue(container, key);
-    const underlyingYType =
-      current && typeof current === "object"
-        ? coordinator.state.valtioProxyToYType.get(current as object)
-        : undefined;
-    if (underlyingYType) return;
-
-    const newController = createController(
-      coordinator,
-      yValue as YSharedContainer,
-      doc,
-    );
-    coordinator.withReconcilingLock(() => {
-      setContainerValue(container, key, newController);
-    });
-  };
-}
+import { isRawSetMapOp, type RawValtioOperation } from "../core/types";
 
 /**
  * Filter out nested operations from Valtio map operations, returning only top-level changes.

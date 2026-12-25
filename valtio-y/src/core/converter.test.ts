@@ -275,16 +275,29 @@ describe("Converters: plainObjectToYType and yTypeToPlainObject", () => {
     });
   });
 
-  it("plainObjectToYType leaves AbstractType and controller proxies as-is", () => {
+  it("plainObjectToYType leaves AbstractType as-is", () => {
     const state = new SynchronizationState();
     const logger = createLogger();
     const yMap = new Y.Map();
-    // Simulate controller proxy mapping
-    const controller = {};
-    state.valtioProxyToYType.set(controller, yMap);
 
     expect(plainObjectToYType(yMap, state, logger)).toBe(yMap);
-    expect(plainObjectToYType(controller, state, logger)).toBe(yMap);
+  });
+
+  it("plainObjectToYType writes a controller proxy into a new Y type", () => {
+    const state = new SynchronizationState();
+    const logger = createLogger();
+    const doc = new Y.Doc();
+    const root = doc.getMap("root");
+    const controller = { title: "a" };
+    state.bind(root, controller);
+
+    const copy = plainObjectToYType(controller, state, logger);
+    root.set("copy", copy);
+
+    expect(root.toJSON()).toEqual({ copy: { title: "a" } });
+    expect(state.yTypeToWrittenValue.get(copy as Y.Map<unknown>)).toBe(
+      controller,
+    );
   });
 
   it("yTypeToPlainObject converts Y types to plain structures", () => {

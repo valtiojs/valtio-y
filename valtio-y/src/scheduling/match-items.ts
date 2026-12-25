@@ -52,6 +52,63 @@ export function matchItems(
   return partners;
 }
 
+/** The version of a list that `repeatChanges` works on. */
+export interface ListTarget {
+  delete(position: number, count: number): void;
+  /** Inserts the items of `after` from index `start` up to, but not including, `end`. */
+  insert(position: number, start: number, end: number): void;
+}
+
+/**
+ * Repeats the changes that turned `before` into `after` on another version of the same list. That
+ * one holds `current` and can have changed since `before` as well. Neither side undoes the other:
+ * only items from `before` are deleted, and new items go behind the neighbour they were added after.
+ */
+export function repeatChanges(
+  before: readonly unknown[],
+  after: readonly unknown[],
+  current: readonly unknown[],
+  target: ListTarget,
+): void {
+  const inAfter = matchItems(before, after);
+  const inCurrent = matchItems(before, current);
+
+  const positionBehind = (index: number): number => {
+    for (let i = index; i >= 0; i--) {
+      if (inCurrent[i] !== -1) return inCurrent[i]! + 1;
+    }
+    return 0;
+  };
+
+  // From the end to the start, so the positions still to come stay valid.
+  let afterEnd = after.length;
+  let deleteFrom = 0;
+  let deleteCount = 0;
+  const flushDeletes = () => {
+    if (deleteCount > 0) target.delete(deleteFrom, deleteCount);
+    deleteCount = 0;
+  };
+  for (let index = before.length - 1; index >= -1; index--) {
+    const afterIndex = index === -1 ? -1 : inAfter[index]!;
+
+    if (index >= 0 && afterIndex === -1) {
+      const position = inCurrent[index]!;
+      if (position === -1) continue;
+      if (position !== deleteFrom - 1) flushDeletes();
+      deleteFrom = position;
+      deleteCount++;
+      continue;
+    }
+
+    // This item stays, or this is the start of the list: add what follows it.
+    flushDeletes();
+    if (afterIndex + 1 < afterEnd) {
+      target.insert(positionBehind(index), afterIndex + 1, afterEnd);
+    }
+    afterEnd = afterIndex;
+  }
+}
+
 /** Positions of a longest strictly increasing subsequence of `values`, ignoring -1. */
 function longestIncreasingRun(values: readonly number[]): number[] {
   // tails[length - 1] is the position with the smallest value that ends a run of that length.

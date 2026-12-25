@@ -13,7 +13,7 @@ Scenario: `userProxy.profile.email = '...'` in the UI.
 7. `yRoot.observeDeep` callback fires, but the handler ignores it because `transaction.origin === VALTIO_Y_ORIGIN`.
 8. `doc.on('update')` may fire via the provider and propagate to peers.
 
-Note: When assigning a plain object/array into a controller proxy, the system eagerly upgrades it to a Y type during planning. After the scheduler's transaction completes and the Y type is fully integrated, post-transaction callbacks replace the plain value with a live controller proxy under a reconciliation lock. This ensures the controller is created only after the Y value exists and keeps nested edits encapsulated within the child controller proxy, avoiding parent-level routing.
+Note: A plain object/array that is assigned to a controller proxy is replaced right away by a copy that consists of controller proxies. The copy has no Y type in the document yet, so its nested edits need no operations of their own: it is written with what it holds when the scheduler flushes. Before that transaction ends, its controller proxies are connected with the new Y types. References to it stay valid throughout, and nested edits are always handled by the child's own controller proxy.
 
 ## 2) Remote Change (Network -> Yjs -> UI)
 

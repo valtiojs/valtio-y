@@ -2,12 +2,15 @@ import * as Y from "yjs";
 import { proxy } from "valtio/vanilla";
 import type { PendingArrayChange } from "./batch-types";
 import type { ValtioYjsCoordinator } from "../core/coordinator";
-import type { SynchronizationState } from "../core/synchronization-state";
-import { plainObjectToYType } from "../core/converter";
+import type {
+  AnySharedType,
+  SynchronizationState,
+} from "../core/synchronization-state";
+import { controllerValueToYType } from "../core/converter";
 import { isYSharedContainer } from "../core/guards";
-import { isDeleted, isPlainObject } from "../core/types";
+import { isInDocument, isPlainObject } from "../core/types";
 import type { PostTransactionQueue } from "./post-transaction-queue";
-import { matchItems } from "./match-items";
+import { repeatChanges } from "./match-items";
 
 /**
  * Writes the local changes of each list to its Y.Array.
@@ -20,15 +23,17 @@ import { matchItems } from "./match-items";
 export function applyArrayChanges(
   coordinator: ValtioYjsCoordinator,
   changes: Map<Y.Array<unknown>, PendingArrayChange>,
+  newTypes: AnySharedType[],
   postQueue: PostTransactionQueue,
   withReconcilingLock: (fn: () => void) => void,
 ): void {
   for (const [yArray, { base }] of changes) {
     const items = coordinator.state.yTypeToValtioProxy.get(yArray);
-    // The list itself can be gone: removed by someone else, or earlier in this transaction.
-    if (!Array.isArray(items) || isDeleted(yArray)) continue;
+    // The list can be gone, removed by someone else or earlier in this transaction. And changes to a
+    // new list need nothing here, because it is written with what it holds by then.
+    if (!Array.isArray(items) || !isInDocument(yArray)) continue;
 
-    applyItems(coordinator, yArray, base, items);
+    applyItems(coordinator, yArray, base, items, newTypes);
     coordinator.requestArrayStructuralFinalize(
       yArray,
       postQueue,
@@ -42,58 +47,25 @@ function applyItems(
   yArray: Y.Array<unknown>,
   before: readonly unknown[],
   items: readonly unknown[],
+  newTypes: AnySharedType[],
 ): void {
   const { state, logger } = coordinator;
-  const local: unknown[] = [];
-  // forEach skips holes, so `delete list[i]` removes the item.
-  items.forEach((item) => local.push(item === undefined ? null : item));
+  // This filter only skips holes, so `delete list[i]` removes the item.
+  const local = items.filter(() => true);
 
-  // Someone else's change can have reached the Y.Array after the local one was made. Both are
-  // compared with what the list held before, so neither undoes the other.
-  const inLocal = matchItems(before, local);
-  const inDocument = matchItems(before, toLocalItems(state, yArray));
-
-  const positionAfter = (index: number): number => {
-    for (let i = index; i >= 0; i--) {
-      if (inDocument[i] !== -1) return inDocument[i]! + 1;
-    }
-    return 0;
-  };
-
-  // From the end to the start, so the positions still to come stay valid.
-  let localEnd = local.length;
-  let deleteFrom = 0;
-  let deleteCount = 0;
-  const flushDeletes = () => {
-    if (deleteCount > 0) yArray.delete(deleteFrom, deleteCount);
-    deleteCount = 0;
-  };
-  for (let index = before.length - 1; index >= -1; index--) {
-    const localIndex = index === -1 ? -1 : inLocal[index]!;
-
-    if (index >= 0 && localIndex === -1) {
-      const position = inDocument[index]!;
-      if (position === -1) continue;
-      if (position !== deleteFrom - 1) flushDeletes();
-      deleteFrom = position;
-      deleteCount++;
-      continue;
-    }
-
-    // This item stays, or this is the start of the list: add what follows it locally.
-    flushDeletes();
-    if (localIndex + 1 < localEnd) {
-      const added = local.slice(localIndex + 1, localEnd).map((item) => {
-        const yItem = plainObjectToYType(item, state, logger);
-        if (isYSharedContainer(yItem)) {
-          state.yTypeToWrittenItem.set(yItem, item);
-        }
-        return yItem;
-      });
-      yArray.insert(positionAfter(index), added);
-    }
-    localEnd = localIndex;
-  }
+  // Someone else's change can have reached the Y.Array after the local one was made.
+  repeatChanges(before, local, toLocalItems(state, yArray), {
+    delete: (position, count) => yArray.delete(position, count),
+    insert: (position, start, end) => {
+      const added = local
+        .slice(start, end)
+        .map((item) => controllerValueToYType(item, state, logger));
+      yArray.insert(position, added);
+      for (const yItem of added) {
+        if (isYSharedContainer(yItem)) newTypes.push(yItem);
+      }
+    },
+  });
 }
 
 /** The items of a Y.Array, each as the value that stands for it in the local list. */
@@ -105,7 +77,7 @@ export function toLocalItems(
     if (isYSharedContainer(item)) {
       return (
         state.yTypeToValtioProxy.get(item) ??
-        state.yTypeToWrittenItem.get(item) ??
+        state.yTypeToWrittenValue.get(item) ??
         item
       );
     }

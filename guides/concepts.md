@@ -163,7 +163,7 @@ state.todos.splice(0, 0, item); // Insert
 // Replace entire nested structure
 state.users[0] = { name: "Alice", profile: { bio: "Developer" } };
 // Scheduler converts plain object to Y.Map, replaces at index 0,
-// skips pending operations on old structure, upgrades to live proxy
+// skips pending operations on old structure
 ```
 
 ### Conflict Resolution
@@ -239,15 +239,15 @@ The proxy is your **live controller** for the Yjs structure:
 
 ```typescript
 state.users = [{ name: "Alice" }]; // Enqueues operation (batched)
-await tick(); // Operations flush: plain JS → Y types → Valtio proxies
-const user = state.users[0]; // ← Access existing proxy
+const user = state.users[0]; // ← Already the proxy that stays in the state
+await tick(); // Operations flush: Valtio proxies → Y types
 user.name = "Bob"; // Enqueues nested operation
 ```
 
 **Key behaviors:**
 
-- **Stable references** - Same Y type always maps to same proxy (cached in WeakMap)
-- **Batched conversion** - Plain objects become proxies during transaction flush
+- **Stable references** - An object keeps its proxy as long as it is in the state, also when you move it (see [Keeping References](./basic-operations.md#keeping-references))
+- **Batched conversion** - Plain objects become proxies when you assign them, and Y types during transaction flush
 - **Automatic updates** - Reconciler ensures structure matches Yjs after remote changes
 
 ### Providers (Network Adapters)

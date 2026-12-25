@@ -320,6 +320,13 @@ export function isDeleted(target: unknown): boolean {
 }
 
 /**
+ * Whether a shared type is part of a document: it was added to one and has not been removed since.
+ */
+export function isInDocument(target: unknown): boolean {
+  return Boolean(getYDoc(target)) && !isDeleted(target);
+}
+
+/**
  * Type-safe helper to access Y.js doc property.
  */
 export function getYDoc(target: unknown): import("yjs").Doc | undefined {

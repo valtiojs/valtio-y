@@ -1,9 +1,3 @@
-// Simplified type for map entries - no compute function needed, value is already resolved
-export type PendingMapEntry = {
-  value: unknown;
-  after?: (yValue: unknown) => void; // post-integration callback for map keys
-};
-
 /** Local changes to one list that are not in the document yet. */
 export type PendingArrayChange = {
   /** What the local list held before the first of these changes. */

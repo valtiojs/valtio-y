@@ -6,6 +6,12 @@ import type { YSharedContainer } from "./yjs-types";
  */
 export type AnySharedType = YSharedContainer;
 
+/** An object that was assigned to the state, and what it held at that time. */
+export type AssignedObject = {
+  readonly original: object;
+  readonly content: unknown[] | Record<string, unknown>;
+};
+
 /**
  * Pure state holder for valtio-y synchronization.
  *
@@ -21,9 +27,10 @@ export class SynchronizationState {
   // Bidirectional caches: Y type <-> Valtio proxy
   readonly yTypeToValtioProxy = new WeakMap<AnySharedType, object>();
   readonly valtioProxyToYType = new WeakMap<object, AnySharedType>();
-  // The local value a list item was written from. It stands for the item until the controller
-  // takes its place, right after the transaction.
-  readonly yTypeToWrittenItem = new WeakMap<AnySharedType, unknown>();
+  // The local value a Y type was written from, until the Y type has a controller.
+  readonly yTypeToWrittenValue = new WeakMap<AnySharedType, unknown>();
+  // The controllers of objects that were assigned since the last write.
+  readonly assignedObjects = new Map<unknown, AssignedObject>();
 
   // Set by dispose(). Controllers check this instead of being unsubscribed one by one, because a
   // list of them all would keep every object alive that was ever part of the state.
@@ -36,6 +43,15 @@ export class SynchronizationState {
   // During a sync pass, arrays that have a recorded delta should not be
   // structurally reconciled to avoid double-applying (structure + delta).
   private arraysWithDeltaDuringSync: WeakSet<Y.Array<unknown>> | null = null;
+
+  /** Makes a controller stand for this Y type, instead of the one it stood for before. */
+  bind(yType: AnySharedType, controller: object): void {
+    const previous = this.valtioProxyToYType.get(controller);
+    if (previous) this.yTypeToValtioProxy.delete(previous);
+    this.yTypeToValtioProxy.set(yType, controller);
+    this.valtioProxyToYType.set(controller, yType);
+    this.yTypeToWrittenValue.delete(yType);
+  }
 
   /**
    * Mark a set of arrays as having delta events during the current sync pass.

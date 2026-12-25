@@ -181,6 +181,10 @@ state.items.splice(0, 0, item); // Move item
 state.user.name = "Alice";
 delete state.user.temporaryFlag;
 state.data.deeply.nested.value = 42;
+
+// Keep an object and go on using it, also after an await
+const user = state.user;
+user.avatar = await loadAvatar();
 ```
 
 ### Undo/Redo

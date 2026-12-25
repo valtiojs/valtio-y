@@ -69,10 +69,10 @@ state.count = 2;
 
 ### Efficient Proxy Creation
 
-valtio-y creates proxies efficiently during transaction flush, with lazy behavior for remote sync:
+valtio-y creates proxies when you assign objects and writes them in one batch, with lazy behavior for remote sync:
 
 ```typescript
-// Local assignment: eagerly converts to Y types and creates proxies during flush
+// Local assignment: creates proxies right away, converts to Y types during flush
 state.users = Array(10000).fill({ name: "User", data: {...} });
 // Batched conversion happens at end of microtask
 
@@ -82,7 +82,7 @@ state.users = Array(10000).fill({ name: "User", data: {...} });
 
 **How it works:**
 
-- **Local changes**: Plain objects → Y types → Valtio proxies (batched in single transaction)
+- **Local changes**: Plain objects → Valtio proxies → Y types (batched in single transaction)
 - **Remote sync**: Uses "nearest materialized ancestor" strategy - only changed subtrees get new proxies
 - **Stable references**: Each Y type maps to one cached proxy (WeakMap), preventing duplicate proxy creation
 
