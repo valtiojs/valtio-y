@@ -107,6 +107,8 @@ export function itemsCutOff(
   kept: readonly unknown[],
   count: number,
 ): unknown[] {
+  // A new list is written with what it holds by then.
+  if (!isInDocument(yArray)) return [];
   // Someone else's change can have reached the Y.Array, but not the list. A container without a
   // controller is new then. For other values, the last item that was kept tells where to look.
   const items = toLocalItems(state, yArray).filter(

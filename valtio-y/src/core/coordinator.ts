@@ -9,6 +9,7 @@ import { applyMapDeletes, applyMapSets } from "../scheduling/map-apply";
 import { applyArrayChanges } from "../scheduling/array-apply";
 import { bindControllers } from "../scheduling/bind-controllers";
 import { repeatLateEdits } from "../scheduling/late-edits";
+import { releaseRemoved } from "../scheduling/release-removed";
 import {
   reconcileValtioArray,
   reconcileValtioMap,
@@ -70,6 +71,10 @@ export class ValtioYjsCoordinator {
         bindControllers(this, newTypes, queue, withLock);
       },
 
+      releaseRemoved: () => {
+        releaseRemoved(this);
+      },
+
       withReconcilingLock: (fn) => {
         this.withReconcilingLock(fn);
       },
@@ -113,6 +118,10 @@ export class ValtioYjsCoordinator {
 
   enqueueMapDelete(yMap: Y.Map<unknown>, key: string): void {
     this.scheduler.enqueueMapDelete(yMap, key);
+  }
+
+  hasPendingChanges(): boolean {
+    return this.scheduler.hasPendingChanges();
   }
 
   hasPendingMapChange(yMap: Y.Map<unknown>, key: string): boolean {

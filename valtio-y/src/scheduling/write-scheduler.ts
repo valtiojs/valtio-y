@@ -31,6 +31,7 @@ export interface ApplyFunctions {
     postQueue: PostTransactionQueue,
     withReconcilingLock: (fn: () => void) => void,
   ) => void;
+  releaseRemoved: () => void;
   withReconcilingLock: (fn: () => void) => void;
 }
 
@@ -86,6 +87,11 @@ export class WriteScheduler {
     const setMap = this.pendingMapSets.get(yMap);
     if (setMap) setMap.delete(key);
     this.scheduleFlush();
+  }
+
+  /** Whether there are local changes that are not in the document yet. */
+  hasPendingChanges(): boolean {
+    return this.flushScheduled;
   }
 
   /** Whether a local change to this key is not in the document yet. */
@@ -213,6 +219,7 @@ export class WriteScheduler {
     } finally {
       // This also has to happen when an observer of the app throws.
       postQueue.flush(this.applyFunctions.withReconcilingLock);
+      this.applyFunctions.releaseRemoved();
     }
     if (errors[0]) throw errors[0];
   }

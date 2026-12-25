@@ -29,7 +29,11 @@ export class SynchronizationState {
   // The local value a Y type was written from, until the Y type has a controller.
   readonly yTypeToWrittenValue = new WeakMap<AnySharedType, unknown>();
   // The controllers of objects that were assigned since the last write.
-  readonly assignedObjects = new Map<unknown, AssignedObject>();
+  readonly assignedObjects = new Map<object, AssignedObject>();
+  // How to end the subscription of each controller. After that it is not in here any more.
+  readonly unsubscribers = new WeakMap<object, () => void>();
+  // Controllers to check after the next write (see releaseRemoved).
+  readonly releaseCandidates = new Set<object>();
 
   // Set by dispose(). Controllers check this instead of being unsubscribed one by one, because a
   // list of them all would keep every object alive that was ever part of the state.

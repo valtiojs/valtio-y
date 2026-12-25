@@ -534,7 +534,7 @@ describe("A new list with holes", () => {
     delete state.list[1];
     await waitMicrotask();
 
-    expect(ids(state.list)).toBe("ac");
+    expect(state.list).toEqual(items("ac"));
     expect(yList().toJSON()).toEqual(items("ac"));
   });
 });

@@ -59,6 +59,7 @@
 - Rationale: References stay valid and writes stay batched. Parents only handle direct children, at any depth.
 - Consequences:
   - A controller proxy can change its Y type. Yjs cannot move a type, so moving an object deletes it in one place and creates it again in another. The controller proxy is then connected with the new Y type, so references survive moves as well. If the object's own Y type is still in the document, it was copied, and the copy gets a controller proxy of its own.
+  - An object listens to its children. After `state.user = { ...state.user, name }`, these belong to the new object, but they would still notify the old one of every change, and keep it in memory. So the subscription of the old one ends after the write (`releaseRemoved`). If the app puts it back later, it is connected again (`reconnect`).
   - The assigned object is left alone. It belongs to the app, which can assign the same defaults many times or pass a frozen snapshot. What the app still changes in it during the same tick, as in `state.todos.push(todo); todo.tags.push("new")`, is repeated on the state before the write (`repeatLateEdits`).
   - `const entry = (state.items[key] = {})` gives the app its own object, not the one in the state. That is how assignments work in JavaScript.
 

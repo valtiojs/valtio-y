@@ -1,5 +1,6 @@
 import type * as Y from "yjs";
 import type { ValtioYjsCoordinator } from "../core/coordinator";
+import { forEachIsolated } from "../utils/for-each-isolated";
 import { repeatChanges } from "./match-items";
 
 /**
@@ -8,10 +9,10 @@ import { repeatChanges } from "./match-items";
  * has changed in the originals since then is repeated on the copies before they are written.
  */
 export function repeatLateEdits(coordinator: ValtioYjsCoordinator): void {
-  const { assignedObjects } = coordinator.state;
+  const { assignedObjects, releaseCandidates } = coordinator.state;
   try {
     // Objects that are assigned here are added to the map, and visited as well.
-    for (const [controller, { original, content }] of assignedObjects) {
+    forEachIsolated(assignedObjects, ([controller, { original, content }]) => {
       if (Array.isArray(content)) {
         repeatOnList(
           coordinator,
@@ -27,8 +28,12 @@ export function repeatLateEdits(coordinator: ValtioYjsCoordinator): void {
           original as Record<string, unknown>,
         );
       }
-    }
+    });
   } finally {
+    // An object that was replaced again in the same tick is never written.
+    for (const controller of assignedObjects.keys()) {
+      releaseCandidates.add(controller);
+    }
     assignedObjects.clear();
   }
 }
@@ -61,7 +66,7 @@ function repeatOnList(
   // The state holds copies of the items, so all three are compared by their originals.
   const { assignedObjects } = coordinator.state;
   const toOriginal = (item: unknown): unknown =>
-    assignedObjects.get(item)?.original ?? item;
+    assignedObjects.get(item as object)?.original ?? item;
   // This filter only skips holes, so `delete list[i]` removes the item.
   const now = original.filter(() => true);
   repeatChanges(

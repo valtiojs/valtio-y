@@ -1,6 +1,6 @@
 import type { ValtioYjsCoordinator } from "../core/coordinator";
 import type { AnySharedType } from "../core/synchronization-state";
-import { isYMap, isYSharedContainer } from "../core/guards";
+import { isYArray, isYMap, isYSharedContainer } from "../core/guards";
 import { isInDocument } from "../core/types";
 import type { PostTransactionQueue } from "./post-transaction-queue";
 
@@ -19,16 +19,28 @@ export function bindControllers(
   withReconcilingLock: (fn: () => void) => void,
 ): void {
   const { state } = coordinator;
-  const containersOfCopies = new Set<AnySharedType>();
+  // What these hold in the state is not the same as in the document yet.
+  const unfinished = new Set<AnySharedType>();
 
   const bind = (yType: AnySharedType): void => {
     const controller = state.yTypeToWrittenValue.get(yType) as object;
     const previous = state.valtioProxyToYType.get(controller);
     if (!previous || isInDocument(previous)) {
-      containersOfCopies.add(yType.parent as AnySharedType);
+      unfinished.add(yType.parent as AnySharedType);
       return;
     }
     state.bind(yType, controller);
+    // Where it was before can be gone, and still hold it.
+    let parent = previous.parent;
+    while (parent && !isInDocument(parent)) {
+      const former = state.yTypeToValtioProxy.get(parent as AnySharedType);
+      if (former) state.releaseCandidates.add(former);
+      parent = (parent as AnySharedType).parent;
+    }
+    // A new list can have holes, which are not written.
+    if (isYArray(yType) && (controller as []).length !== yType.length) {
+      unfinished.add(yType);
+    }
     yType.forEach((child: unknown) => {
       if (isYSharedContainer(child)) bind(child);
     });
@@ -38,7 +50,7 @@ export function bindControllers(
     if (isInDocument(yType)) bind(yType);
   }
 
-  for (const container of containersOfCopies) {
+  for (const container of unfinished) {
     if (isYMap(container)) {
       coordinator.requestMapStructuralFinalize(
         container,

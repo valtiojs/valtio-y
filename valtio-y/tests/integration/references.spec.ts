@@ -181,6 +181,57 @@ describe("A reference to an object that is moved", () => {
     ]);
   });
 
+  it("stays valid when it got new content while it was gone", async () => {
+    const { state, synced } = create({ todo: [entry(1)] });
+    const [removed] = state.todo.splice(0, 1) as [Entry];
+    await waitMicrotask();
+    removed.next = entry(2);
+    const { next } = removed;
+    removed.next.next = Object.freeze(entry(3));
+    await waitMicrotask();
+
+    state.todo.push(removed);
+    next.values.push(20);
+    next.next!.note = "no longer frozen";
+    await waitMicrotask();
+    next.values.push(21);
+
+    const last = { ...entry(3), note: "no longer frozen" };
+    expect((await synced()).todo).toEqual([
+      { ...entry(1), next: { ...entry(2, 20, 21), next: last } },
+    ]);
+  });
+
+  it("stays valid when it was removed together with something new", async () => {
+    const { state, synced } = create({ todo: [entry(1)] });
+    state.todo[0]!.next = entry(2);
+    const { next } = state.todo[0]!;
+    const [removed] = state.todo.splice(0, 1) as [Entry];
+    await waitMicrotask();
+
+    state.done.push(removed);
+    await waitMicrotask();
+    next!.values.push(3);
+
+    expect((await synced()).done).toEqual([{ ...entry(1), next: entry(2, 3) }]);
+  });
+
+  it("stays valid when another user removes it at the same time", async () => {
+    const { doc, state, synced } = create({ todo: [entry(1), entry(2)] });
+    await waitMicrotask();
+    const moved = state.todo[1]!;
+    const other = new Y.Doc();
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(doc));
+    (other.getMap("root").get("todo") as Y.Array<unknown>).delete(1);
+
+    state.done.push(state.todo.pop()!);
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(other));
+    await waitMicrotask();
+    moved.values.push(3);
+
+    expect((await synced()).done).toEqual([entry(2, 3)]);
+  });
+
   it("receives what other users change after the move", async () => {
     const { proxyA, proxyB } = createRelayedProxiesMapRoot<State>();
     proxyA.todo = [entry(1)];
@@ -285,17 +336,68 @@ describe("An object that is assigned", () => {
     const queue = vi
       .spyOn(globalThis, "queueMicrotask")
       .mockImplementation(() => {});
-    const added = entry(1);
-    state.items.a = added;
+    const [a, b] = [entry(1), entry(2)];
+    state.items.a = a;
+    state.items.b = b;
     state.total = 1;
     const write = queue.mock.calls[0]![0];
     queue.mockRestore();
-    added.values.push(NaN);
+    a.values.push(NaN);
+    b.values.push(3);
 
     expect(write).toThrow(/NaN/);
     expect(doc.getMap("root").toJSON()).toMatchObject({
-      items: { a: entry(1) },
+      items: { a: entry(1), b: entry(2, 3) },
       total: 1,
+    });
+  });
+});
+
+describe("Values that valtio-y does not accept, from another Yjs client", () => {
+  type Item = { id: number; json: unknown };
+  const json = () => ({ missing: undefined, bytes: new Uint8Array([1, 2]) });
+
+  /** Two items that hold plain JSON. */
+  function createItems() {
+    const doc = new Y.Doc();
+    const root = doc.getMap("root");
+    const yItems = [1, 2].map(
+      (id) =>
+        new Y.Map<unknown>([
+          ["id", id],
+          ["json", json()],
+        ]),
+    );
+    root.set("list", Y.Array.from(yItems));
+    root.set("other", new Y.Array());
+    const { proxy } = createYjsProxy<{ list: Item[]; other: Item[] }>(doc, {
+      getRoot: () => root,
+    });
+    return { root, state: proxy };
+  }
+
+  it("stay as they are when the item is moved within its list", async () => {
+    const { root, state } = createItems();
+    state.list.reverse();
+    await waitMicrotask();
+
+    expect(root.toJSON()).toEqual({
+      list: [
+        { id: 2, json: json() },
+        { id: 1, json: json() },
+      ],
+      other: [],
+    });
+  });
+
+  it("stay as they are when the item is moved to another list", async () => {
+    const { root, state } = createItems();
+    state.other.push(state.list.shift()!);
+    await waitMicrotask();
+
+    expect(root.toJSON()).toEqual({
+      list: [{ id: 2, json: json() }],
+      other: [{ id: 1, json: json() }],
     });
   });
 });

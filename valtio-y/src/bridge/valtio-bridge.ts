@@ -28,6 +28,7 @@ import { planMapOps } from "../planning/map-ops-planner";
 import { validateDeepForSharedState } from "../core/converter";
 import { safeStringify } from "../utils/logging";
 import {
+  isInDocument,
   isPlainObject,
   isRawArrayLengthOp,
   isRawDeleteArrayOp,
@@ -57,9 +58,9 @@ function copyIntoState(
   value: unknown,
 ): unknown {
   if (value === undefined) return null;
-  const isObject = Array.isArray(value) || isPlainObject(value);
-  const { valtioProxyToYType, assignedObjects } = coordinator.state;
-  if (!isObject || valtioProxyToYType.has(value)) return value;
+  if (!Array.isArray(value) && !isPlainObject(value)) return value;
+  const { state } = coordinator;
+  if (state.valtioProxyToYType.has(value)) return reconnect(coordinator, value);
 
   const copy = (child: unknown) => copyIntoState(coordinator, child);
   const content = Array.isArray(value) ? [...value] : { ...value };
@@ -73,8 +74,38 @@ function copyIntoState(
           Object.entries(content).map(([key, child]) => [key, copy(child)]),
         ),
       );
-  assignedObjects.set(controller, { original: value, content });
+  state.assignedObjects.set(controller, { original: value, content });
   return controller;
+}
+
+/**
+ * Makes sure that an object which was in the state before, and everything in it, is connected. It is
+ * not copied, so that references to it are valid again, and also those to objects that the app has put
+ * into it in the meantime.
+ */
+function reconnect(
+  coordinator: ValtioYjsCoordinator,
+  value: Record<string, unknown> | unknown[],
+): unknown {
+  const { state } = coordinator;
+  const yType = state.valtioProxyToYType.get(value);
+  if (isInDocument(yType)) return value;
+
+  if (!yType) {
+    // The app can also have put something into it that is frozen, like a snapshot.
+    const isEditable = getVersion(value) !== undefined;
+    if (!isEditable || !Object.isExtensible(value)) {
+      return copyIntoState(coordinator, value);
+    }
+    state.bind(Array.isArray(value) ? new Y.Array() : new Y.Map(), value);
+  }
+  for (const [key, child] of Object.entries(value)) {
+    if (!Array.isArray(child) && !isPlainObject(child)) continue;
+    const own = reconnect(coordinator, child);
+    if (own !== child) (value as Record<string, unknown>)[key] = own;
+  }
+  if (!state.unsubscribers.has(value)) connect(coordinator, value);
+  return value;
 }
 
 /** Creates the Valtio proxy that stands for a Y type in the state. */
@@ -85,12 +116,19 @@ function createController<T extends Record<string, unknown> | unknown[]>(
 ): T {
   const controller = proxy(content);
   coordinator.state.bind(yType, controller);
-  if (Array.isArray(controller)) {
-    attachValtioArraySubscription(coordinator, controller);
-  } else {
-    attachValtioMapSubscription(coordinator, controller);
-  }
+  connect(coordinator, controller);
   return controller;
+}
+
+/** Makes a controller pass on what the app changes in it. */
+function connect(
+  coordinator: ValtioYjsCoordinator,
+  controller: Record<string, unknown> | unknown[],
+): void {
+  const unsubscribe = Array.isArray(controller)
+    ? attachValtioArraySubscription(coordinator, controller)
+    : attachValtioMapSubscription(coordinator, controller);
+  coordinator.state.unsubscribers.set(controller, unsubscribe);
 }
 
 // Subscribe to a Valtio array proxy and note when the list itself changes.
@@ -102,18 +140,16 @@ function createController<T extends Record<string, unknown> | unknown[]>(
 function attachValtioArraySubscription(
   coordinator: ValtioYjsCoordinator,
   arrProxy: unknown[],
-): void {
+): () => void {
   const { state } = coordinator;
   const items = unwrapProxy(arrProxy);
-  let isReplacing = false;
+  let replacement: unknown;
 
-  subscribe(
+  return subscribe(
     arrProxy,
     (ops: unknown[]) => {
-      // This is the replacement made below. Other subscribers are only called after this one, so
-      // what they write in turn is not mistaken for it.
-      if (isReplacing) {
-        isReplacing = false;
+      if (isReplacementBy(replacement, ops)) {
+        replacement = undefined;
         return;
       }
       if (state.isReconciling || state.isDisposed) return;
@@ -134,7 +170,7 @@ function attachValtioArraySubscription(
           let item = value;
           if (!isMovedItem(coordinator, yArray, change, value)) {
             try {
-              validateDeepForSharedState(value === undefined ? null : value);
+              validateDeepForSharedState(value ?? null, state);
             } catch (err) {
               undoArraySet(coordinator, arrProxy, index, previous, change.gap);
               change.gap = undefined;
@@ -145,7 +181,7 @@ function attachValtioArraySubscription(
 
           change.gap = trackArrayGap(change.gap, items, index, previous);
           if (item !== value) {
-            isReplacing = true;
+            replacement = item;
             arrProxy[index] = item;
           }
         } else if (isRawDeleteArrayOp(op)) {
@@ -169,6 +205,15 @@ function attachValtioArraySubscription(
 }
 
 /**
+ * Whether this is the write with which a controller takes the place of an assigned object. The
+ * controller itself caused it, so there is nothing left to do.
+ */
+function isReplacementBy(controller: unknown, ops: unknown[]): boolean {
+  const [op] = ops as RawValtioOperation[];
+  return controller !== undefined && op?.[2] === controller;
+}
+
+/**
  * Whether the list already held this item before it was changed. Then the item only gets another
  * place, and it is known to be valid. An item from elsewhere is checked, because this list could be
  * somewhere inside it.
@@ -180,9 +225,11 @@ function isMovedItem(
   value: unknown,
 ): boolean {
   const yValue = coordinator.state.valtioProxyToYType.get(value as object);
-  if (yValue) return yValue.parent === yArray;
+  if (yValue) return yValue.parent === yArray && isInDocument(yValue);
   // Plain JSON from another Yjs client has a Valtio proxy, but no controller.
-  return getVersion(value) !== undefined && change.base.includes(value);
+  if (getVersion(value) === undefined) return false;
+  change.baseItems ??= new Set(change.base);
+  return change.baseItems.has(value);
 }
 
 // Subscribe to a Valtio object proxy and translate top-level key operations
@@ -194,16 +241,15 @@ function isMovedItem(
 function attachValtioMapSubscription(
   coordinator: ValtioYjsCoordinator,
   objProxy: Record<string, unknown>,
-): void {
+): () => void {
   const { state } = coordinator;
-  let isReplacing = false;
+  let replacement: unknown;
 
-  subscribe(
+  return subscribe(
     objProxy,
     (ops: unknown[]) => {
-      // This is the replacement made below, as in the subscription to a list.
-      if (isReplacing) {
-        isReplacing = false;
+      if (isReplacementBy(replacement, ops)) {
+        replacement = undefined;
         return;
       }
       if (state.isReconciling || state.isDisposed) return;
@@ -227,7 +273,7 @@ function attachValtioMapSubscription(
       try {
         // Validate synchronously before enqueuing (deep validation to catch nested issues)
         for (const value of sets.values()) {
-          validateDeepForSharedState(value === undefined ? null : value);
+          validateDeepForSharedState(value ?? null, state);
         }
       } catch (err) {
         // Rollback local proxy to previous values using ops metadata
@@ -248,7 +294,7 @@ function attachValtioMapSubscription(
         const own = copyIntoState(coordinator, value);
         coordinator.enqueueMapSet(yMap, key, own);
         if (own !== value) {
-          isReplacing = true;
+          replacement = own;
           objProxy[key] = own;
         }
       }

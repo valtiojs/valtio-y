@@ -105,6 +105,26 @@ describe("Memory Leak Prevention", () => {
       expect(await countAlive(second)).toBe(0);
     });
 
+    it("releases an object that handed its content on to the next one", async () => {
+      const { state } = createState();
+      state.cursor = { position: { x: 1 } };
+      state.list = [state.cursor];
+      await waitMicrotask();
+      const [replaced] = watch(state.cursor);
+      const lists = [new WeakRef(state.list)];
+
+      // The new objects contain the ones that the old objects contained.
+      state.cursor = { ...state.cursor };
+      state.list = [...state.list];
+      // This list is replaced again before it is written.
+      lists.push(new WeakRef(state.list));
+      state.list = [...state.list];
+      await waitMicrotask();
+
+      expect(await countAlive([replaced!, ...lists])).toBe(0);
+      expect(state.cursor.position.x).toBe(1);
+    });
+
     it("releases an item that was removed from a list", async () => {
       const { state } = createState();
       state.list = [{ position: { x: 1 } }, { position: { x: 2 } }];

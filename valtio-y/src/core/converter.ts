@@ -121,8 +121,14 @@ export function validateValueForSharedState(jsValue: unknown): void {
 /**
  * Recursively validates complex values (arrays/objects) before enqueueing writes.
  * Ensures we synchronously reject unsupported structures (e.g., undefined inside objects).
+ *
+ * @param jsValue - The value that is assigned
+ * @param state - Synchronization state, to tell which objects are part of the shared state already
  */
-export function validateDeepForSharedState(jsValue: unknown): void {
+export function validateDeepForSharedState(
+  jsValue: unknown,
+  state?: SynchronizationState,
+): void {
   // Y types are valid, but check for forbidden re-parenting
   if (isYAbstractType(jsValue)) {
     if (!isYSharedContainer(jsValue)) {
@@ -142,10 +148,22 @@ export function validateDeepForSharedState(jsValue: unknown): void {
     return;
   }
 
+  // What the state holds was validated before, or it comes from the document. There, other Yjs
+  // clients can have put values that valtio-y does not accept, and these must not keep an object from
+  // being moved. Its objects are still visited, because the value must not contain itself.
+  if (state?.unsubscribers.has(jsValue)) {
+    for (const child of Object.values(jsValue)) {
+      if (isYAbstractType(child) || state.valtioProxyToYType.has(child)) {
+        validateDeepForSharedState(child, state);
+      }
+    }
+    return;
+  }
+
   // Arrays: validate all elements
   if (Array.isArray(jsValue)) {
     for (const item of jsValue) {
-      validateDeepForSharedState(item);
+      validateDeepForSharedState(item, state);
     }
     return;
   }
@@ -160,7 +178,7 @@ export function validateDeepForSharedState(jsValue: unknown): void {
           "undefined-in-object",
         );
       }
-      validateDeepForSharedState(value);
+      validateDeepForSharedState(value, state);
     }
     return;
   }
@@ -270,15 +288,22 @@ export function plainObjectToYType(
 
 /**
  * Converts a value that a controller holds. It was validated when it was assigned, or it comes from
- * the document. There, other Yjs clients can have put values that valtio-y does not accept, such as
- * undefined. Moving an object must not fail because of these, so they are written as they are.
+ * the document. Plain JSON in it was written by another Yjs client, and stays plain JSON for it.
  */
 export function controllerValueToYType(
   value: unknown,
   state: SynchronizationState,
   logger: Logger,
 ): unknown {
-  return Array.isArray(value) || isPlainObject(value) || isYAbstractType(value)
+  return isYAbstractType(value) || state.valtioProxyToYType.has(value as object)
     ? plainObjectToYType(value, state, logger)
-    : value;
+    : copyJson(value);
+}
+
+function copyJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(copyJson);
+  if (!isPlainObject(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, child]) => [key, copyJson(child)]),
+  );
 }
