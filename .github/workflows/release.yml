@@ -38,7 +38,7 @@ jobs:
 
       # --- 4. Install dependencies -------------------------------------------
       - name: Install dependencies
-        run: bun install --ignore-scripts
+        run: bun install --frozen-lockfile --ignore-scripts
 
       # --- 5. Build all packages ---------------------------------------------
       - name: Build
@@ -49,7 +49,7 @@ jobs:
         id: changesets
         uses: changesets/action@v1
         with:
-          # This script runs changeset version with bun update to fix workspace:* refs
+          # This script runs changeset version and writes the new versions into bun.lock
           version: bun run version
           # This publishes packages when the version PR is merged
           publish: bunx changeset publish
