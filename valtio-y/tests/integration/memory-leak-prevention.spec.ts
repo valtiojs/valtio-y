@@ -1,19 +1,17 @@
 /**
  * Memory Leak Prevention Tests
  *
- * These tests verify that valtio-y properly cleans up resources when controllers
- * are deleted, replaced, or removed from arrays to prevent memory leaks.
+ * These tests verify that an object that is deleted, replaced, or removed from an array no longer
+ * takes part in the sync, and that nothing in valtio-y keeps it in memory.
  *
  * Coverage areas:
- * 1. Subscription Cleanup - Valtio subscriptions are unregistered when controllers deleted
- * 2. Cache Cleanup - Both yTypeToValtioProxy and valtioProxyToYType caches are cleared
- * 3. Long-Running Scenarios - Repeated operations don't accumulate memory
+ * 1. Released Objects - Objects that left the state can be garbage collected
+ * 2. Subscription Cleanup - Deleted objects no longer follow the document
+ * 3. Cache Cleanup - New objects get new controllers
+ * 4. Long-Running Scenarios - Repeated operations keep working
  *
- * Context: Controllers (Valtio proxies) subscribe to Yjs changes and vice versa.
- * When a controller is deleted/replaced, we must:
- * - Unsubscribe the Valtio subscription
- * - Remove from yTypeToValtioProxy cache
- * - Remove from valtioProxyToYType cache
+ * Context: Controllers (Valtio proxies) are only found through WeakMaps, so they live as long as
+ * they are part of the state or the app holds on to them.
  */
 
 import { describe, expect, it } from "vitest";
@@ -66,6 +64,78 @@ interface MixedDataState {
 }
 
 describe("Memory Leak Prevention", () => {
+  describe("Released Objects", () => {
+    type Cursor = { position: { x: number } };
+    type State = { cursor?: Cursor; list: Cursor[] };
+
+    const createState = () => {
+      const doc = new Y.Doc();
+      const { proxy } = createYjsProxy<State>(doc, {
+        getRoot: (d) => d.getMap("root"),
+      });
+      return { doc, state: proxy };
+    };
+
+    const watch = (cursor: Cursor) => [
+      new WeakRef(cursor),
+      new WeakRef(cursor.position),
+    ];
+
+    const countAlive = async (objects: WeakRef<object>[]) => {
+      // A WeakRef keeps its object alive until the current task is over.
+      await new Promise((resolve) => setTimeout(resolve));
+      gc!(); // Exposed in vitest.config.ts
+      return objects.filter((object) => object.deref()).length;
+    };
+
+    it("releases an object that was replaced or deleted", async () => {
+      const { state } = createState();
+      state.cursor = { position: { x: 1 } };
+      await waitMicrotask();
+      const first = watch(state.cursor);
+      expect(await countAlive(first)).toBe(2);
+
+      state.cursor = { position: { x: 2 } };
+      await waitMicrotask();
+      const second = watch(state.cursor);
+      expect(await countAlive(first)).toBe(0);
+
+      delete state.cursor;
+      await waitMicrotask();
+      expect(await countAlive(second)).toBe(0);
+    });
+
+    it("releases an item that was removed from a list", async () => {
+      const { state } = createState();
+      state.list = [{ position: { x: 1 } }, { position: { x: 2 } }];
+      await waitMicrotask();
+      const [removed, kept] = [watch(state.list[0]!), watch(state.list[1]!)];
+
+      state.list.splice(0, 1);
+      await waitMicrotask();
+
+      expect(await countAlive(removed)).toBe(0);
+      expect(await countAlive(kept)).toBe(2);
+    });
+
+    it("releases an object that someone else removed", async () => {
+      const { doc, state } = createState();
+      state.cursor = { position: { x: 1 } };
+      state.list = [{ position: { x: 2 } }];
+      await waitMicrotask();
+      const removed = [...watch(state.cursor), ...watch(state.list[0]!)];
+
+      const other = new Y.Doc();
+      Y.applyUpdate(other, Y.encodeStateAsUpdate(doc));
+      other.getMap("root").delete("cursor");
+      (other.getMap("root").get("list") as Y.Array<unknown>).delete(0);
+      Y.applyUpdate(doc, Y.encodeStateAsUpdate(other));
+
+      expect(state).toEqual({ list: [] });
+      expect(await countAlive(removed)).toBe(0);
+    });
+  });
+
   describe("Subscription Cleanup", () => {
     it("deleted map controller: no longer receives updates from Yjs", async () => {
       const doc = new Y.Doc();

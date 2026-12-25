@@ -6,31 +6,9 @@ import {
 } from "../bridge/valtio-bridge";
 import type { ValtioYjsCoordinator } from "../core/coordinator";
 import { isYSharedContainer, isYArray, isYMap } from "../core/guards";
-import { isDeleted, yTypeToJSON } from "../core/types";
+import { yTypeToJSON } from "../core/types";
 import { ValtioYReconciliationError } from "../core/errors";
 import { unwrapProxy } from "../utils/unwrap-proxy";
-
-function cleanupNestedValue(
-  coordinator: ValtioYjsCoordinator,
-  value: unknown,
-): void {
-  if (!value || typeof value !== "object") {
-    return;
-  }
-  const yType = coordinator.state.valtioProxyToYType.get(value);
-  // `state.selected = state.items[0]` puts one proxy in two places. When it leaves one of them, it
-  // still belongs to the item it was made for, unless that item is gone.
-  if (!yType || !isDeleted(yType)) {
-    return;
-  }
-  coordinator.unregisterSubscription(yType);
-  coordinator.state.yTypeToValtioProxy.delete(yType);
-  coordinator.state.valtioProxyToYType.delete(value);
-  // Everything inside went with it.
-  for (const child of Object.values(value)) {
-    cleanupNestedValue(coordinator, child);
-  }
-}
 
 // Reconciler layer
 //
@@ -111,7 +89,6 @@ export function reconcileValtioMap(
 
         if (!inY && inValtio) {
           coordinator.logger.debug("[DELETE] remove key", key);
-          cleanupNestedValue(coordinator, valtioProxy[key]);
           delete valtioProxy[key];
           continue;
         }
@@ -123,7 +100,6 @@ export function reconcileValtioMap(
             const desired = getOrCreateValtioProxy(coordinator, yValue, doc);
             if (current !== desired) {
               coordinator.logger.debug("[REPLACE] replace controller", key);
-              cleanupNestedValue(coordinator, current);
               valtioProxy[key] = desired;
             }
             if (isYMap(yValue)) {
@@ -143,12 +119,9 @@ export function reconcileValtioMap(
                 withReconcilingLock,
               );
             }
-          } else {
-            cleanupNestedValue(coordinator, current);
-            if (current !== yValue) {
-              coordinator.logger.debug("[UPDATE] primitive", key);
-              valtioProxy[key] = yValue;
-            }
+          } else if (current !== yValue) {
+            coordinator.logger.debug("[UPDATE] primitive", key);
+            valtioProxy[key] = yValue;
           }
         }
       }
@@ -223,14 +196,7 @@ export function reconcileValtioArray(
       if (start === end && start === localEnd) return;
 
       coordinator.logger.debug("[reconcile] list", { start, end, localEnd });
-      const replaced = valtioProxy.splice(
-        start,
-        localEnd - start,
-        ...items.slice(start, end),
-      );
-      for (const item of replaced) {
-        cleanupNestedValue(coordinator, item);
-      }
+      valtioProxy.splice(start, localEnd - start, ...items.slice(start, end));
     } catch (err) {
       coordinator.logger.error("[reconcile] Failed to reconcile array", {
         error: err,
