@@ -274,7 +274,7 @@ This project uses **Changesets** to manage versioning and releases, providing ex
 4. **Merge to publish** - When you merge the Version Packages PR:
    - The workflow runs all quality checks (typecheck, lint, test, build)
    - Changesets automatically detects changed packages and publishes them to npm
-   - Runs the `publish` script in each changed package: `npm publish --access public --provenance`
+   - Runs `npm publish` in each changed package, signed in through npm trusted publishing
    - Git tags are created automatically for published versions
 
 **For AI agents:**
@@ -331,15 +331,7 @@ git commit -m "fix(core): resolve array sync race condition"
 
 To make a new package publishable:
 
-1. Add a `publish` script to the package's `package.json`:
-
-   ```json
-   {
-     "scripts": {
-       "publish": "npm publish --access public --provenance"
-     }
-   }
-   ```
+1. Do not add a script named `publish` to the package's `package.json`. Changesets runs `npm publish` itself, and npm then runs a script of that name as well, so the version is published twice and the release fails.
 
 2. Add the package to the workspace in root `package.json`
 3. Changesets will automatically discover and publish it when you create a changeset for it
