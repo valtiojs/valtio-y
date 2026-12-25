@@ -5,6 +5,7 @@ import { plainObjectToYType } from "../core/converter";
 import { isDeleted } from "../core/types";
 import type { PostTransactionQueue } from "./post-transaction-queue";
 import type { Logger } from "../core/logger";
+import { forEachIsolated } from "../utils/for-each-isolated";
 
 // Apply pending map deletes (keys) first for determinism
 export function applyMapDeletes(
@@ -32,17 +33,24 @@ export function applyMapSets(
   coordinator: ValtioYjsCoordinator,
   withReconcilingLock: (fn: () => void) => void,
 ): void {
-  for (const [yMap, keyToEntry] of mapSets) {
-    if (isDeleted(yMap)) continue;
+  forEachIsolated(mapSets, ([yMap, keyToEntry]) => {
+    if (isDeleted(yMap)) return;
     coordinator.logger.trace("[mapApply] batch", {
       targetId: (
         yMap as unknown as { _item?: { id?: { toString?: () => string } } }
       )._item?.id?.toString?.(),
       keys: Array.from(keyToEntry.keys()),
     });
-    const keys = Array.from(keyToEntry.keys());
-    for (const key of keys) {
-      const entry = keyToEntry.get(key)!;
+    // Ensure the Valtio proxy is reconciled after setting values in the Y.Map. A value that cannot be
+    // written is taken back by this.
+    // If future work reintroduces Y.js leaf instances (Y.Text, Y.Xml*),
+    // this keeps the proxy aligned with the concrete Y type rather than a stale reference.
+    coordinator.requestMapStructuralFinalize(
+      yMap,
+      postQueue,
+      withReconcilingLock,
+    );
+    forEachIsolated(keyToEntry, ([key, entry]) => {
       // Convert the plain value to Y type during apply phase
       const yValue = plainObjectToYType(
         entry.value,
@@ -54,15 +62,6 @@ export function applyMapSets(
       if (entry.after) {
         postQueue.enqueue(() => entry.after!(yValue));
       }
-    }
-
-    // Ensure the Valtio proxy is reconciled after setting values in the Y.Map.
-    // If future work reintroduces Y.js leaf instances (Y.Text, Y.Xml*),
-    // this keeps the proxy aligned with the concrete Y type rather than a stale reference.
-    coordinator.requestMapStructuralFinalize(
-      yMap,
-      postQueue,
-      withReconcilingLock,
-    );
-  }
+    });
+  });
 }

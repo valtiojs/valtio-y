@@ -28,13 +28,15 @@ import { planMapOps } from "../planning/map-ops-planner";
 import { validateDeepForSharedState } from "../core/converter";
 import { safeStringify } from "../utils/logging";
 import {
+  isPlainObject,
   isRawArrayLengthOp,
   isRawDeleteArrayOp,
   isRawSetArrayOp,
   type RawValtioOperation,
 } from "../core/types";
-import { toLocalItems } from "../scheduling/array-apply";
+import { itemsCutOff } from "../scheduling/array-apply";
 import { normalizeIndex } from "../utils/index-utils";
+import { unwrapProxy } from "../utils/unwrap-proxy";
 import {
   createUpgradeChildCallback,
   filterMapOperations,
@@ -54,6 +56,7 @@ function attachValtioArraySubscription(
   yArray: Y.Array<unknown>,
   arrProxy: unknown[],
 ): () => void {
+  const items = unwrapProxy(arrProxy);
   const unsubscribe = subscribe(
     arrProxy,
     (ops: unknown[]) => {
@@ -68,20 +71,25 @@ function attachValtioArraySubscription(
           const index = normalizeIndex(op[1][0]);
           validateNewItem(coordinator, yArray, arrProxy, index, op[2], op[3]);
           const change = coordinator.enqueueArrayChange(yArray, () =>
-            itemsBefore(arrProxy, index, op[3]),
+            itemsBefore(items, index, op[3]),
           );
-          change.gap = trackArrayGap(change.gap, arrProxy, index, op[3]);
+          change.gap = trackArrayGap(change.gap, items, index, op[3]);
         } else if (isRawDeleteArrayOp(op)) {
           const index = normalizeIndex(op[1][0]);
           const change = coordinator.enqueueArrayChange(yArray, () =>
-            itemsBefore(arrProxy, index, op[2]),
+            itemsBefore(items, index, op[2]),
           );
           change.gap = undefined;
         } else if (isRawArrayLengthOp(op)) {
-          // Valtio does not report the items that a shorter length cut off.
+          const [, , length, previousLength] = op;
           const change = coordinator.enqueueArrayChange(yArray, () => [
-            ...arrProxy,
-            ...toLocalItems(coordinator.state, yArray).slice(arrProxy.length),
+            ...items,
+            ...itemsCutOff(
+              coordinator.state,
+              yArray,
+              items,
+              previousLength - length,
+            ),
           ]);
           change.gap = undefined;
         }
@@ -309,4 +317,18 @@ export function getOrCreateValtioProxy(
   }
   // TypeScript exhaustiveness check: YSharedContainer = Y.Map | Y.Array
   return getOrCreateValtioProxyForYArray(coordinator, yType, doc);
+}
+
+/** Returns what stands for a value of the document in the state. */
+export function toStateValue(
+  coordinator: ValtioYjsCoordinator,
+  yValue: unknown,
+  doc: Y.Doc,
+): unknown {
+  if (isYSharedContainer(yValue)) {
+    return getOrCreateValtioProxy(coordinator, yValue, doc);
+  }
+  // Plain JSON written by another Yjs client. Valtio returns the proxy it already has for it.
+  if (Array.isArray(yValue) || isPlainObject(yValue)) return proxy(yValue);
+  return yValue;
 }

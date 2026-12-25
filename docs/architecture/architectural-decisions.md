@@ -88,17 +88,15 @@
   - A moved item is deleted and inserted again, because Yjs has no move operation. When two users move the same item at the same time, it ends up in both places. Applications with high-frequency concurrent reordering should consider fractional indexing.
   - Equal primitive values cannot be told apart. They are matched in order.
 
-## 9) Two-phase Y→Valtio reconciliation with delta-aware arrays
+## 9) Y→Valtio: Compare Lists Instead of Repeating Deltas
 
-- Problem: Nested array updates could be applied twice when reconciling both ancestor structure and direct array deltas in the same tick; also, children might be missing controllers when deltas arrive.
-- Decision:
-  - Phase 1: Reconcile the nearest materialized ancestor boundary to ensure parent structure and to materialize any newly introduced child controllers.
-  - Phase 2: Apply granular Y.Array deltas only to the direct event targets. If an array has a recorded delta, skip its coarse structural reconcile in Phase 1. An array that gets its controller only in Phase 1 already starts with the new content, so its delta is not applied.
-- Rationale: Prevents double-application, preserves identity, and ensures child controllers exist before deltas are applied.
+- Problem: Yjs reports a list change as a delta, such as "keep three items, insert one". Its positions are only right if the list has not changed since. An `observe` handler of the app can change it once more before the synchronizer is called. A list can also get its controller, with the new content, in the same pass that would apply its delta. Items then end up in the wrong place or twice.
+- Decision: Use the events only to find out which containers have changed, and take the content from the document. A list is compared with its `Y.Array`, and what lies between the first and the last difference is replaced.
+- Rationale: Bringing a list in line with the document can be repeated any number of times. Repeating a delta cannot.
 - Consequences:
-  - Better performance (coarse array splices avoided when delta is present).
-  - Deterministic ordering and fewer observer churns.
-  - Clear separation of concerns: structure first, then deltas.
+  - Items that stay keep their controller, and Valtio is not told about them.
+  - Each change looks at every item of the list. So does Yjs when it works out a delta, so this costs about the same.
+  - Parents are reconciled before their children, so that children have controllers.
 
 ## 10) Validation and Rollback on Assignment Errors
 

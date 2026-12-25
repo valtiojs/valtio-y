@@ -53,6 +53,7 @@ arr.length = 0; // ✅ Clears the array
 
 arr.length = 5; // ❌ Creates holes, which are dropped
 arr[10] = "x"; // ❌ Lands right after the last item
+arr[Date.now()] = "x"; // ❌ Too large for an index, so JavaScript adds no item and nothing is synced
 
 // ✅ Be explicit about empty values
 arr.push(null, null); // ['a', 'b', 'c', null, null]

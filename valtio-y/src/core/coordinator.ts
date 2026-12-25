@@ -146,18 +146,6 @@ export class ValtioYjsCoordinator {
 
   // ===== Sync Pass Helpers =====
 
-  setArraysWithDeltaDuringSync(arrays: Iterable<Y.Array<unknown>>): void {
-    this.state.setArraysWithDeltaDuringSync(arrays);
-  }
-
-  clearArraysWithDeltaDuringSync(): void {
-    this.state.clearArraysWithDeltaDuringSync();
-  }
-
-  shouldSkipArrayStructuralReconcile(arr: Y.Array<unknown>): boolean {
-    return this.state.shouldSkipArrayStructuralReconcile(arr);
-  }
-
   requestMapStructuralFinalize(
     yMap: Y.Map<unknown>,
     queue: PostTransactionQueue,

@@ -9,7 +9,7 @@ valtio-y is fast by design. This guide covers optimization patterns, automatic p
 - ✅ **Automatic batching** - All mutations in the same tick become one network update
 - ✅ **Fine-grained reactivity** - Components only re-render when their accessed data changes (Valtio)
 - ✅ **Efficient proxy creation** - Batched conversion with cached references; remote sync only touches changed subtrees
-- ✅ **Delta-based sync** - Efficient array updates using granular deltas
+- ✅ **Minimal list updates** - Only the items that changed are written or replaced
 - ✅ **Stable references** - Each Yjs type has one stable proxy
 
 **What you should do for best performance:**
