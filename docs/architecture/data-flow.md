@@ -23,9 +23,7 @@ Scenario: A peer inserts a new item into a shared list (a `Y.Array`).
 2. `yRoot.observeDeep` callback fires with events and a transaction object.
 3. The synchronizer checks `transaction.origin !== VALTIO_Y_ORIGIN` (to ignore our own changes) and processes the events.
 4. For each event, it walks up to find the nearest materialized ancestor (boundary).
-5. Two-phase reconciliation:
-   - Phase 1: Reconcile boundaries to ensure structure and materialize controller proxies for new Y types.
-   - Phase 2: Apply granular array deltas (if available) for efficient updates.
-6. For arrays, the reconciler either applies the delta or performs a full structural reconcile (building new content with controller proxies).
+5. These boundaries are reconciled, parents first. New Y types get controller proxies with their whole content.
+6. A list is compared with the `Y.Array`, and what lies between the first and the last difference is replaced.
 7. The Valtio proxy is updated under a reconciliation lock (to prevent reflection back to Yjs).
 8. Valtio detects the changes; components using `useSnapshot` of that proxy re-render.

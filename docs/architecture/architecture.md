@@ -64,9 +64,7 @@ Public API (bridge)  Controller Proxy Layer (how)   Synchronization Layer       
 - Synchronizer (`setupSyncListener`) (`valtio-y/src/synchronizer.ts`):
   - Listens via `yRoot.observeDeep`.
   - Skips transactions with our origin to avoid feedback loops.
-  - Two-phase reconciliation on inbound changes:
-    1) Walk `.parent` to find the nearest materialized ancestor (boundary) and reconcile it to ensure structure and controller materialization.
-    2) Apply granular array deltas to direct array targets after parents are materialized. Arrays with recorded deltas are skipped in phase 1 to avoid double-application.
+  - For each event, walks `.parent` to find the nearest materialized ancestor (boundary) and reconciles it, parents first. This ensures structure and controller materialization.
 
 - Reconciler (`reconcileValtioMap`, `reconcileValtioArray`) (`valtio-y/src/reconcile/reconciler.ts`):
   - Ensures the Valtio proxy structure matches the Yjs structure, creating missing keys/items and controller proxies for nested Y types, deleting extras, and updating primitive values.

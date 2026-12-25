@@ -39,7 +39,7 @@ try {
 
 **Error Classes:**
 - `ValtioYValidationError` - Invalid value types (synchronous, fail-fast)
-- `ValtioYTransactionError` - Failures during Y.js write operations
+- `ValtioYTransactionError` - Failures during Y.js write operations. The change that failed is taken back, all others are written.
 - `ValtioYReconciliationError` - Failures during Y.js → Valtio sync
 
 ---

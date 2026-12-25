@@ -5,7 +5,7 @@
  * rewrite of everything behind it. Otherwise users overwrite each other's work or double items.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as fc from "fast-check";
 import * as Y from "yjs";
 import { createYjsProxy } from "../../src/index";
@@ -392,5 +392,163 @@ describe("Any sequence of changes", () => {
       }),
       { numRuns: 100 },
     );
+  });
+});
+
+describe("A list that the app changes while a change to it is reported", () => {
+  function createList(start: unknown[]) {
+    const doc = new Y.Doc();
+    const yArray = doc.getArray<unknown>("list");
+    yArray.push(start);
+    const { proxy } = createYjsProxy<unknown[]>(doc, { getRoot: () => yArray });
+    return { yArray, proxy };
+  }
+
+  it("keeps its order when an observer removes an item", () => {
+    const { yArray, proxy } = createList([1, 2, 3]);
+    yArray.observe(() => {
+      if (yArray.length > 3) yArray.delete(0, yArray.length - 3);
+    });
+
+    yArray.push([4]);
+
+    expect(yArray.toJSON()).toEqual([2, 3, 4]);
+    expect(proxy).toEqual([2, 3, 4]);
+  });
+
+  it("gets an item that an observer adds only once", () => {
+    const { yArray, proxy } = createList([1]);
+    yArray.observe(() => {
+      if (yArray.length === 2) yArray.push(["last"]);
+    });
+
+    yArray.insert(0, [0]);
+
+    expect(proxy).toEqual([0, 1, "last"]);
+  });
+
+  it("gets the items of a bootstrap in a larger transaction only once", () => {
+    const doc = new Y.Doc();
+    const { proxy, bootstrap } = createYjsProxy<number[]>(doc, {
+      getRoot: (d) => d.getArray("list"),
+    });
+
+    doc.transact(() => bootstrap([1, 2]));
+
+    expect(proxy).toEqual([1, 2]);
+  });
+});
+
+describe("A list change that cannot be written", () => {
+  /** Another Yjs client can put a Y.Text into an item, which valtio-y does not support. */
+  function createWithText() {
+    const doc = new Y.Doc();
+    const root = doc.getMap("root");
+    const yItems = ["a", "b"].map(
+      (id) =>
+        new Y.Map<unknown>([
+          ["id", id],
+          ["text", new Y.Text(id)],
+        ]),
+    );
+    root.set("list", Y.Array.from(yItems));
+    const { proxy } = createYjsProxy<State & { count?: number }>(doc, {
+      getRoot: () => root,
+    });
+    return { root, state: proxy };
+  }
+
+  it("is taken back and reported, and everything else is written", () => {
+    const { root, state } = createWithText();
+    const queue = vi
+      .spyOn(globalThis, "queueMicrotask")
+      .mockImplementation(() => {});
+    state.list.unshift(state.list.pop()!);
+    state.count = 1;
+    const write = queue.mock.calls[0]![0];
+    queue.mockRestore();
+
+    expect(write).toThrow(/array operations/);
+
+    expect(root.toJSON()).toEqual({
+      list: [
+        { id: "a", text: "a" },
+        { id: "b", text: "b" },
+      ],
+      count: 1,
+    });
+    expect(ids(state.list)).toBe("ab");
+  });
+
+  it("is still brought in line when an observer of the app throws", () => {
+    const doc = new Y.Doc();
+    const { proxy: state } = createYjsProxy<State>(doc, {
+      getRoot: (d) => d.getMap("root"),
+    });
+    doc.once("update", () => {
+      throw new Error("Error in the app");
+    });
+    const queue = vi
+      .spyOn(globalThis, "queueMicrotask")
+      .mockImplementation(() => {});
+    state.list = items("a");
+    const write = queue.mock.calls[0]![0];
+    queue.mockRestore();
+
+    expect(write).toThrow("Error in the app");
+    state.list[0]!.note = "synced";
+
+    return waitMicrotask().then(() => {
+      expect(doc.getMap("root").toJSON()).toEqual({
+        list: [{ id: "a", note: "synced" }],
+      });
+    });
+  });
+});
+
+describe("Shortening a list with length", () => {
+  it("only cuts off what the list held, also while others add items", async () => {
+    const { users, sync } = createUsers(2, items("abc"));
+    const [first, second] = users;
+    // The state does not have the new item yet when an observer is called.
+    first!.yList().observe((_event, { local }) => {
+      if (!local) first!.state.list.length = 2;
+    });
+
+    second!.state.list.unshift({ id: "x" });
+    await waitMicrotask();
+    sync();
+    await waitMicrotask();
+
+    expect(ids(first!.state.list)).toBe("xab");
+    expect(first!.yList().toJSON()).toEqual(items("xab"));
+  });
+});
+
+describe("A new list with holes", () => {
+  it("is written without them", async () => {
+    const { users } = createUsers(1, []);
+    const { state, yList } = users[0]!;
+
+    state.list = items("abc");
+    delete state.list[1];
+    await waitMicrotask();
+
+    expect(ids(state.list)).toBe("ac");
+    expect(yList().toJSON()).toEqual(items("ac"));
+  });
+});
+
+describe("A number that is too large for an index", () => {
+  it("is a property of the list and not an item", async () => {
+    const { users } = createUsers(1, items("a"));
+    const { state, yList } = users[0]!;
+
+    state.list[1735130000000] = { id: "x" };
+    state.list.push({ id: "b" });
+    await waitMicrotask();
+
+    expect(ids(state.list)).toBe("ab");
+    expect(yList().toJSON()).toEqual(items("ab"));
   });
 });

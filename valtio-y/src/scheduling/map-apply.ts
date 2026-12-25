@@ -5,6 +5,8 @@ import { controllerValueToYType } from "../core/converter";
 import { isYSharedContainer } from "../core/guards";
 import { getYItemId, isInDocument } from "../core/types";
 import type { Logger } from "../core/logger";
+import type { PostTransactionQueue } from "./post-transaction-queue";
+import { forEachIsolated } from "../utils/for-each-isolated";
 
 // Apply pending map deletes (keys) first for determinism
 export function applyMapDeletes(
@@ -27,24 +29,36 @@ export function applyMapDeletes(
 export function applyMapSets(
   mapSets: Map<Y.Map<unknown>, Map<string, unknown>>,
   newTypes: AnySharedType[],
+  postQueue: PostTransactionQueue,
   coordinator: ValtioYjsCoordinator,
+  withReconcilingLock: (fn: () => void) => void,
 ): void {
-  for (const [yMap, values] of mapSets) {
-    if (!isInDocument(yMap)) continue;
+  forEachIsolated(mapSets, ([yMap, values]) => {
+    if (!isInDocument(yMap)) return;
     coordinator.logger.trace("[mapApply] batch", {
       targetId: getYItemId(yMap),
       keys: Array.from(values.keys()),
     });
-    for (const [key, value] of values) {
-      // Convert the plain value to Y type during apply phase
-      const yValue = controllerValueToYType(
-        value,
-        coordinator.state,
-        coordinator.logger,
-      );
-      coordinator.logger.trace("[mapApply] map.set", { key });
-      yMap.set(key, yValue);
-      if (isYSharedContainer(yValue)) newTypes.push(yValue);
-    }
-  }
+    forEachIsolated(values, ([key, value]) => {
+      try {
+        // Convert the plain value to Y type during apply phase
+        const yValue = controllerValueToYType(
+          value,
+          coordinator.state,
+          coordinator.logger,
+        );
+        coordinator.logger.trace("[mapApply] map.set", { key });
+        yMap.set(key, yValue);
+        if (isYSharedContainer(yValue)) newTypes.push(yValue);
+      } catch (err) {
+        // This takes the value back from the local object.
+        coordinator.requestMapStructuralFinalize(
+          yMap,
+          postQueue,
+          withReconcilingLock,
+        );
+        throw err;
+      }
+    });
+  });
 }

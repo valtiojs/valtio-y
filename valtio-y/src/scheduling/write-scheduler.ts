@@ -23,6 +23,8 @@ export interface ApplyFunctions {
   applyMapSets: (
     mapSets: Map<Y.Map<unknown>, Map<string, unknown>>,
     newTypes: AnySharedType[],
+    postQueue: PostTransactionQueue,
+    withReconcilingLock: (fn: () => void) => void,
   ) => void;
   bindControllers: (
     newTypes: AnySharedType[],
@@ -161,56 +163,42 @@ export class WriteScheduler {
     const postQueue = new PostTransactionQueue(this.log);
     const newTypes: AnySharedType[] = [];
 
-    doc.transact(() => {
-      // Apply operations with error context for debugging.
-      // Lists come first: an object that leaves its list here needs none of its own changes.
+    // Apply operations with error context for debugging. If one part fails, the others are still
+    // written.
+    const errors: ValtioYTransactionError[] = [];
+    const write = (
+      operation: ValtioYTransactionError["operation"],
+      message: string,
+      apply: () => void,
+    ) => {
       try {
+        apply();
+      } catch (err) {
+        this.log.error(`[scheduler] ${message}`, err);
+        errors.push(new ValtioYTransactionError(message, operation, err));
+      }
+    };
+    const applyAll = () => {
+      // Lists come first: an object that leaves its list here needs none of its own changes.
+      write("array-operations", "Failed to apply array operations", () => {
         this.applyFunctions.applyArrayChanges(
           arrayChanges,
           newTypes,
           postQueue,
           this.applyFunctions.withReconcilingLock,
         );
-      } catch (err) {
-        this.log.error("[scheduler] Error applying array operations", {
-          error: err,
-          arrayCount: arrayChanges.size,
-        });
-        throw new ValtioYTransactionError(
-          "Failed to apply array operations",
-          "array-operations",
-          err,
-        );
-      }
-
-      try {
+      });
+      write("map-deletes", "Failed to apply map delete operations", () => {
         this.applyFunctions.applyMapDeletes(mapDeletes);
-      } catch (err) {
-        this.log.error("[scheduler] Error applying map deletes", {
-          error: err,
-          mapCount: mapDeletes.size,
-        });
-        throw new ValtioYTransactionError(
-          "Failed to apply map delete operations",
-          "map-deletes",
-          err,
+      });
+      write("map-sets", "Failed to apply map set operations", () => {
+        this.applyFunctions.applyMapSets(
+          mapSets,
+          newTypes,
+          postQueue,
+          this.applyFunctions.withReconcilingLock,
         );
-      }
-
-      try {
-        this.applyFunctions.applyMapSets(mapSets, newTypes);
-      } catch (err) {
-        this.log.error("[scheduler] Error applying map sets", {
-          error: err,
-          mapCount: mapSets.size,
-        });
-        throw new ValtioYTransactionError(
-          "Failed to apply map set operations",
-          "map-sets",
-          err,
-        );
-      }
-
+      });
       // Before the transaction ends, because then subscribers of the document can already write to
       // the new objects.
       this.applyFunctions.bindControllers(
@@ -218,9 +206,14 @@ export class WriteScheduler {
         postQueue,
         this.applyFunctions.withReconcilingLock,
       );
-    }, VALTIO_Y_ORIGIN);
+    };
 
-    // Flush post-transaction callbacks with reconciling lock
-    postQueue.flush(this.applyFunctions.withReconcilingLock);
+    try {
+      doc.transact(applyAll, VALTIO_Y_ORIGIN);
+    } finally {
+      // This also has to happen when an observer of the app throws.
+      postQueue.flush(this.applyFunctions.withReconcilingLock);
+    }
+    if (errors[0]) throw errors[0];
   }
 }

@@ -62,8 +62,8 @@ export class ValtioYjsCoordinator {
         applyMapDeletes(deletes, this.logger);
       },
 
-      applyMapSets: (sets, newTypes) => {
-        applyMapSets(sets, newTypes, this);
+      applyMapSets: (sets, newTypes, queue, withLock) => {
+        applyMapSets(sets, newTypes, queue, this, withLock);
       },
 
       bindControllers: (newTypes, queue, withLock) => {
@@ -138,18 +138,6 @@ export class ValtioYjsCoordinator {
   }
 
   // ===== Sync Pass Helpers =====
-
-  setArraysWithDeltaDuringSync(arrays: Iterable<Y.Array<unknown>>): void {
-    this.state.setArraysWithDeltaDuringSync(arrays);
-  }
-
-  clearArraysWithDeltaDuringSync(): void {
-    this.state.clearArraysWithDeltaDuringSync();
-  }
-
-  shouldSkipArrayStructuralReconcile(arr: Y.Array<unknown>): boolean {
-    return this.state.shouldSkipArrayStructuralReconcile(arr);
-  }
 
   requestMapStructuralFinalize(
     yMap: Y.Map<unknown>,

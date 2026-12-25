@@ -101,6 +101,13 @@ export function isRawDeleteMapOp(op: unknown): op is ["delete", [string]] {
   );
 }
 
+/** Accepts both numeric indices and string indices that represent numbers. */
+function isArrayIndex(key: unknown): boolean {
+  if (typeof key !== "number" && !/^\d+$/.test(String(key))) return false;
+  // To JavaScript, a larger number is the name of a property and not an item of the list.
+  return Number(key) < 2 ** 32 - 1;
+}
+
 export function isRawSetArrayOp(
   op: unknown,
 ): op is ["set", [number | string], unknown, unknown] {
@@ -112,11 +119,7 @@ export function isRawSetArrayOp(
   ) {
     return false;
   }
-  const idx = op[1][0];
-  // Accept both numeric indices and string indices that represent numbers
-  return (
-    typeof idx === "number" || (typeof idx === "string" && /^\d+$/.test(idx))
-  );
+  return isArrayIndex(op[1][0]);
 }
 
 export function isRawDeleteArrayOp(
@@ -130,11 +133,7 @@ export function isRawDeleteArrayOp(
   ) {
     return false;
   }
-  const idx = op[1][0];
-  // Accept both numeric indices and string indices that represent numbers
-  return (
-    typeof idx === "number" || (typeof idx === "string" && /^\d+$/.test(idx))
-  );
+  return isArrayIndex(op[1][0]);
 }
 
 export function isRawArrayLengthOp(
