@@ -2,6 +2,7 @@ import * as Y from "yjs";
 import type { PendingMapEntry } from "./batch-types";
 import type { ValtioYjsCoordinator } from "../core/coordinator";
 import { plainObjectToYType } from "../core/converter";
+import { isDeleted } from "../core/types";
 import type { PostTransactionQueue } from "./post-transaction-queue";
 import type { Logger } from "../core/logger";
 
@@ -11,6 +12,7 @@ export function applyMapDeletes(
   log: Logger,
 ): void {
   for (const [yMap, keys] of mapDeletes) {
+    if (isDeleted(yMap)) continue;
     log.debug("Applying Map Deletes:", {
       targetId: (
         yMap as unknown as { _item?: { id?: { toString?: () => string } } }
@@ -31,6 +33,7 @@ export function applyMapSets(
   withReconcilingLock: (fn: () => void) => void,
 ): void {
   for (const [yMap, keyToEntry] of mapSets) {
+    if (isDeleted(yMap)) continue;
     coordinator.logger.trace("[mapApply] batch", {
       targetId: (
         yMap as unknown as { _item?: { id?: { toString?: () => string } } }

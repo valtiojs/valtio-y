@@ -64,6 +64,7 @@ state.todos.pop(); // Remove from end
 state.todos.shift(); // Remove from beginning
 state.todos.splice(1, 1); // Remove at index 1
 state.todos.splice(0); // Clears the array
+state.todos.length = 3; // Keeps the first three items
 
 // Update by index
 state.todos[0] = { text: "Updated", done: true };
@@ -75,7 +76,6 @@ const [item] = state.todos.splice(2, 1);
 state.todos.splice(0, 0, item);
 
 // Not supported patterns
-state.items.length = 0; // Don't manipulate length directly
 state.items[10] = "value"; // Don't create sparse arrays
 ```
 
@@ -235,6 +235,8 @@ function moveItem(from: number, to: number) {
   state.tasks.splice(to, 0, item);
 }
 ```
+
+The moved item is written again at its new place, and all other items stay untouched. If two users move the same item at the same time, it therefore ends up in both places.
 
 **For high-frequency concurrent reordering** (e.g., collaborative Kanban): Use fractional indexing libraries like `fractional-indexing` with string-based order fields. See [Performance Guide](./performance-guide.md) for details.
 

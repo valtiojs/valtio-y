@@ -472,31 +472,15 @@ describe("ValtioYjsCoordinator", () => {
       }).not.toThrow();
     });
 
-    it("enqueueArraySet queues an array set operation", () => {
+    it("enqueueArrayChange keeps what the list held before the first change", () => {
       const yArray = doc.getArray("test");
-      yArray.push(["initial"]);
 
-      expect(() => {
-        coordinator.enqueueArraySet(yArray, 0, "newValue");
-      }).not.toThrow();
-    });
+      const change = coordinator.enqueueArrayChange(yArray, () => ["first"]);
+      const later = coordinator.enqueueArrayChange(yArray, () => ["second"]);
 
-    it("enqueueArrayReplace queues an array replace operation", () => {
-      const yArray = doc.getArray("test");
-      yArray.push(["initial"]);
-
-      expect(() => {
-        coordinator.enqueueArrayReplace(yArray, 0, "replacement");
-      }).not.toThrow();
-    });
-
-    it("enqueueArrayDelete queues an array delete operation", () => {
-      const yArray = doc.getArray("test");
-      yArray.push(["item"]);
-
-      expect(() => {
-        coordinator.enqueueArrayDelete(yArray, 0);
-      }).not.toThrow();
+      expect(later).toBe(change);
+      expect(coordinator.getPendingArrayChange(yArray)).toBe(change);
+      expect(change.base).toEqual(["first"]);
     });
   });
 });

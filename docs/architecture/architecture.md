@@ -48,6 +48,7 @@ Public API (bridge)  Controller Proxy Layer (how)   Synchronization Layer       
 - `WriteScheduler` (within coordinator):
   - Coalesces direct-child ops from all controller proxies, flushes once per microtask.
   - Applies deterministic map/array writes in a single transaction, then performs eager upgrades under the lock.
+  - For arrays it only remembers what the list held before the first change. When it writes, it compares that with the current list and touches only the items that were added or removed.
 
 - `getOrCreateValtioProxy` (router) (`valtio-y/src/bridge/valtio-bridge.ts`):
   - Accepts supported Yjs shared types and returns the appropriate Valtio proxy that acts as its controller. Creates the proxy if it doesn't exist in the coordinator's state cache.

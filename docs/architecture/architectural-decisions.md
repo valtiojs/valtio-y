@@ -62,7 +62,7 @@
   - Per-controller-proxy batching: simpler but still allows competing transactions in the same tick.
   - Centralized batching: one scheduler per coordinator flushes once per microtask.
 - Decision: Centralized batching via `WriteScheduler` (owned by `ValtioYjsCoordinator`).
-- Rationale: Guarantees a single transaction per tick, deterministic ordering (map deletes → map sets → array deletes → array sets), coalesces duplicate writes, and runs all eager upgrades post-transaction under the reconciliation lock.
+- Rationale: Guarantees a single transaction per tick, deterministic ordering (arrays → map deletes → map sets), coalesces duplicate writes, and runs all eager upgrades post-transaction under the reconciliation lock.
 
 ## 7) Why a Reconciliation Lock when Yjs already does CRDTs?
 
@@ -73,27 +73,27 @@
 - Decision: Use a reconciliation lock (`withReconcilingLock`).
 - Rationale: Separates responsibilities and keeps flows one-way during inbound updates. The origin guard stops Yjs-level echo; the lock stops Valtio-level reflection. Together they avoid feedback loops, reduce redundant writes/relay traffic, and ensure deterministic, cheap reconciliation.
 
-## 8) Array Operations: Sets, Deletes, and Replaces
+## 8) Array Changes: Compare Lists Instead of Replaying Index Writes
 
-- Problem: Valtio array operations need to map cleanly to Yjs array operations while supporting all standard array methods including moves.
-- Decision: Categorize operations into three types:
-  1. **Replaces**: Delete + insert at same index (splice replacements like `arr.splice(i, 1, newVal)`)
-  2. **Deletes**: Pure deletions (pop, shift, splice deletes)
-  3. **Sets**: Pure insertions (push, unshift, splice inserts)
-- Rationale:
-  - Enables all standard array operations including moves via splice
-  - Prevents identity issues by detecting and merging replace patterns
-  - Applies operations in deterministic order (replaces → deletes → sets)
-  - Maintains correctness while supporting natural JavaScript array semantics
-- Implementation: See `planning/array-ops-planner.ts` for classification logic and `scheduling/array-apply.ts` for execution
-- Note: Array moves work correctly via standard splice operations (e.g., `arr.splice(from, 1); arr.splice(to, 0, item)`). For applications with high-frequency concurrent reordering where conflict resolution is critical, consider fractional indexing as an application-level optimization pattern.
+- Problem: Valtio reports array changes as writes to indexes. `arr.shift()` on a list of 1000 items arrives as 999 writes and one delete. Replaying those on the `Y.Array` deletes and recreates every item behind the change. That discards what other users do to those items, doubles items when two users change the list at the same time, breaks references to them, and sends the whole list over the network.
+- Options:
+  - Replay index operations and merge them into sets, deletes and replaces: simple cases work, but a shift cannot be told apart from real replacements.
+  - Recognize array methods from their patterns of writes: brittle, and it fails when several methods run in one tick.
+  - Compare what the list held before the tick with what it holds when the tick is written.
+- Decision: Compare lists. The controller notes that the list has changed and what it held before the first change. When the change is written, items are matched by identity (`scheduling/match-items.ts`), and only unmatched items are deleted or inserted (`scheduling/array-apply.ts`).
+- Changes from other users can reach the `Y.Array` before the local change is written. The current content of the `Y.Array` is therefore matched with the same starting point, so that both changes are kept. While a list has unwritten changes, the reconciler leaves it alone. It is brought up to date right after they are written.
+- The starting point comes from the local list, not from the `Y.Array`. The library must never delete an item that the local list did not hold, for example one that has just arrived when an `observe` handler changes the list.
+- Consequences:
+  - Items that stay keep their Y type, their controller proxy and their pending edits.
+  - A moved item is deleted and inserted again, because Yjs has no move operation. When two users move the same item at the same time, it ends up in both places. Applications with high-frequency concurrent reordering should consider fractional indexing.
+  - Equal primitive values cannot be told apart. They are matched in order.
 
 ## 9) Two-phase Y→Valtio reconciliation with delta-aware arrays
 
 - Problem: Nested array updates could be applied twice when reconciling both ancestor structure and direct array deltas in the same tick; also, children might be missing controllers when deltas arrive.
 - Decision:
   - Phase 1: Reconcile the nearest materialized ancestor boundary to ensure parent structure and to materialize any newly introduced child controllers.
-  - Phase 2: Apply granular Y.Array deltas only to the direct event targets. If an array has a recorded delta, skip its coarse structural reconcile in Phase 1.
+  - Phase 2: Apply granular Y.Array deltas only to the direct event targets. If an array has a recorded delta, skip its coarse structural reconcile in Phase 1. An array that gets its controller only in Phase 1 already starts with the new content, so its delta is not applied.
 - Rationale: Prevents double-application, preserves identity, and ensures child controllers exist before deltas are applied.
 - Consequences:
   - Better performance (coarse array splices avoided when delta is present).
@@ -112,7 +112,7 @@
   - Validate synchronously using `validateDeepForSharedState` before enqueueing operations
   - Wrap validation and enqueue logic in try/catch blocks
   - On error, rollback the proxy to previous state using strategy appropriate to the data structure:
-    - **Arrays**: Resync from Y.Array source of truth (more robust, ensures exact match with Yjs state)
+    - **Arrays**: Take back the rejected write. JavaScript inserts by first moving the later items to the right, so the places that were opened for the insert are closed again (`trackArrayGap` and `undoArraySet` in `bridge/controller-helpers.ts`). Other changes of the same tick stay.
     - **Maps**: Use Valtio operation metadata to restore previous key values
   - Re-throw error to allow user-level error handling
 - Rationale:

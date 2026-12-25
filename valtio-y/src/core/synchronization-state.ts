@@ -21,6 +21,9 @@ export class SynchronizationState {
   // Bidirectional caches: Y type <-> Valtio proxy
   readonly yTypeToValtioProxy = new WeakMap<AnySharedType, object>();
   readonly valtioProxyToYType = new WeakMap<object, AnySharedType>();
+  // The local value a list item was written from. It stands for the item until the controller
+  // takes its place, right after the transaction.
+  readonly yTypeToWrittenItem = new WeakMap<AnySharedType, unknown>();
 
   // Track unsubscribe function for Valtio subscriptions per Y type
   readonly yTypeToUnsubscribe = new WeakMap<AnySharedType, () => void>();

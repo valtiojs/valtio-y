@@ -5,12 +5,7 @@ import { createYjsProxy } from "../../src/index";
 const waitMicrotask = () => Promise.resolve();
 
 describe("array length manipulation", () => {
-  // Note: Direct length manipulation is not supported in valtio-y.
-  // See docs/architecture/limitations.md for details.
-  // Use splice() for array resizing operations.
-
   it("clear array using splice", async () => {
-    // Recommended approach: use splice instead of length manipulation
     const doc = new Y.Doc();
     const { proxy: p, bootstrap } = createYjsProxy<string[]>(doc, {
       getRoot: (d) => d.getArray("root"),
@@ -34,7 +29,6 @@ describe("array length manipulation", () => {
   });
 
   it("shrink array using splice", async () => {
-    // Recommended approach: use splice instead of length manipulation
     const doc = new Y.Doc();
     const { proxy: p, bootstrap } = createYjsProxy<string[]>(doc, {
       getRoot: (d) => d.getArray("root"),
@@ -55,5 +49,39 @@ describe("array length manipulation", () => {
 
     expect(a.toJSON()).toEqual(["a", "b", "c"]);
     expect(p).toEqual(["a", "b", "c"]);
+  });
+
+  it("shortens and clears the array through length", async () => {
+    const doc = new Y.Doc();
+    const { proxy: p, bootstrap } = createYjsProxy<string[]>(doc, {
+      getRoot: (d) => d.getArray("root"),
+    });
+    const a = doc.getArray<string>("root");
+    bootstrap(["a", "b", "c"]);
+
+    p.length = 2;
+    await waitMicrotask();
+    expect(a.toJSON()).toEqual(["a", "b"]);
+    expect(p).toEqual(["a", "b"]);
+
+    p.length = 0;
+    p.push("d");
+    await waitMicrotask();
+    expect(a.toJSON()).toEqual(["d"]);
+    expect(p).toEqual(["d"]);
+  });
+
+  it("adds no items when the length is increased", async () => {
+    // A Y.Array has no empty places. See docs/architecture/limitations.md.
+    const doc = new Y.Doc();
+    const { proxy: p, bootstrap } = createYjsProxy<string[]>(doc, {
+      getRoot: (d) => d.getArray("root"),
+    });
+    bootstrap(["a"]);
+
+    p.length = 3;
+    await waitMicrotask();
+    expect(doc.getArray("root").toJSON()).toEqual(["a"]);
+    expect(p).toEqual(["a"]);
   });
 });

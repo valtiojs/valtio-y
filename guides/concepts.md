@@ -141,10 +141,10 @@ state.todos[0] = { text: "New" };
 
 **What the scheduler does:**
 
-- **Deduplicates** - Multiple writes to same key/index merge into one
-- **Cancels redundant ops** - Delete + Set at same index → Replace
-- **Purges stale ops** - If parent is deleted, child operations are cancelled
-- **Orders deterministically** - Deletes, then sets, then replaces
+- **Deduplicates** - Multiple writes to the same key merge into one
+- **Compares lists** - Only items that were added or removed are written, all others stay untouched
+- **Skips stale ops** - If parent is deleted, child operations are skipped
+- **Orders deterministically** - Lists first, then deleted keys, then set keys
 
 ### Complex Scenarios Handled
 
@@ -154,7 +154,7 @@ state.todos[0] = { text: "New" };
 // Move item from index 2 to 0
 const [item] = state.todos.splice(2, 1); // Remove
 state.todos.splice(0, 0, item); // Insert
-// ↑ Scheduler intelligently handles the two operations
+// ↑ Only the moved item is written again, so edits to the others are kept
 ```
 
 **Nested replacements:**
@@ -163,7 +163,7 @@ state.todos.splice(0, 0, item); // Insert
 // Replace entire nested structure
 state.users[0] = { name: "Alice", profile: { bio: "Developer" } };
 // Scheduler converts plain object to Y.Map, replaces at index 0,
-// purges pending operations on old structure, upgrades to live proxy
+// skips pending operations on old structure, upgrades to live proxy
 ```
 
 ### Conflict Resolution

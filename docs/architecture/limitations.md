@@ -43,53 +43,34 @@ Those notes remain here purely as background for future exploration. If you have
 
 ## What Doesn't Work (By Design)
 
-### ❌ Direct Array Length Manipulation
-
-The library **intentionally does not support** direct `length` property manipulation on arrays:
-
-```javascript
-// ❌ Not supported
-arr.length = 0; // Clear array
-arr.length = 5; // Extend array
-arr.length = 2; // Truncate array
-
-// ✅ Use splice instead
-arr.splice(0); // Clear array
-arr.splice(5, 0, ...Array(5 - arr.length).fill(null)); // Extend
-arr.splice(2); // Truncate array
-```
-
-**Testing**: See `tests/basic/06_array_length.spec.ts` for examples of the recommended splice-based approach.
-
-**Why this limitation?**
-
-1. **CRDT semantics**: Y.Array is a continuous sequence without native support for "holes" or sparse arrays
-2. **Collaborative conflicts**: Length changes during concurrent edits create ambiguous merge scenarios
-3. **JSON serialization**: Sparse arrays serialize to `null`-filled arrays anyway
-4. **Clearer intent**: `splice()` makes mutations explicit and maps cleanly to Y.Array operations
-5. **Implementation complexity**: Valtio generates complex operation sequences for length mutations that don't translate cleanly to CRDT operations
-
-**Design decision**: This is a **collaborative state synchronization library**, not a general-purpose JavaScript array emulator. It supports common, collaborative-friendly patterns and explicitly rejects patterns that don't translate well to CRDTs.
-
 ### ❌ Sparse Arrays
 
-Related to the above, sparse arrays (arrays with "holes") are not supported:
+Arrays with "holes" are not supported. Setting `length` can shorten a list, but not extend it, and writing past the end appends the item:
 
 ```javascript
-// ❌ Don't do this
-const arr = ["a", "b", "c"];
-arr.length = 5; // Creates holes
-arr.toString(); // "a,b,c,," - but syncing will be unreliable
+arr.length = 2; // ✅ Keeps the first two items
+arr.length = 0; // ✅ Clears the array
 
-// ✅ Be explicit about null values
+arr.length = 5; // ❌ Creates holes, which are dropped
+arr[10] = "x"; // ❌ Lands right after the last item
+
+// ✅ Be explicit about empty values
 arr.push(null, null); // ['a', 'b', 'c', null, null]
 ```
+
+**Testing**: See `tests/basic/06_array_length.spec.ts`.
 
 Sparse arrays in JavaScript are essentially a quirk of the language that don't have a natural representation in:
 
 - JSON (they serialize to null-filled arrays)
 - CRDTs (Y.Array doesn't have a concept of "empty slots")
 - Collaborative editing (what does it mean to have a hole that two users fill simultaneously?)
+
+### ⚠️ Moving the Same Item at the Same Time
+
+Yjs has no move operation, so moving an item deletes it and inserts it again at its new place. All other items stay untouched. But when two users move the **same** item at the same time, it ends up in both places, and an edit that another user makes to an item while it is being moved is lost.
+
+If your users reorder lists together a lot, keep the order in a field of the items instead, for example with a fractional indexing library.
 
 ---
 

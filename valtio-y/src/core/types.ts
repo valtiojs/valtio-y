@@ -121,7 +121,7 @@ export function isRawSetArrayOp(
 
 export function isRawDeleteArrayOp(
   op: unknown,
-): op is ["delete", [number | string]] {
+): op is ["delete", [number | string], unknown] {
   if (
     !Array.isArray(op) ||
     op[0] !== "delete" ||
@@ -134,6 +134,18 @@ export function isRawDeleteArrayOp(
   // Accept both numeric indices and string indices that represent numbers
   return (
     typeof idx === "number" || (typeof idx === "string" && /^\d+$/.test(idx))
+  );
+}
+
+export function isRawArrayLengthOp(
+  op: unknown,
+): op is ["set", ["length"], number, number] {
+  return (
+    Array.isArray(op) &&
+    op[0] === "set" &&
+    Array.isArray(op[1]) &&
+    op[1].length === 1 &&
+    op[1][0] === "length"
   );
 }
 
@@ -296,6 +308,15 @@ export interface YInternalItem {
 export function getYItemId(target: unknown): string | undefined {
   const item = (target as { _item?: YInternalItem })._item;
   return item?.id?.toString?.();
+}
+
+/**
+ * Whether a shared type has been removed from its document, by itself or with one of its parents.
+ */
+export function isDeleted(target: unknown): boolean {
+  return (target as { _item?: { deleted?: boolean } | null })._item?.deleted
+    ? true
+    : false;
 }
 
 /**

@@ -1,20 +1,13 @@
 /**
- * Array Rollback from Y.Array Source Tests
+ * Array Rollback Tests
  *
- * These tests verify that when array validation fails, the rollback mechanism
- * uses Y.Array as the source of truth to restore the Valtio array state.
+ * When a new item fails validation, the write is taken back, so that the list holds what it held
+ * before. These tests compare it with the Y.Array, which never sees the invalid item.
  *
  * Coverage areas:
- * 1. Rollback Uses Y.Array as Source - Array contents match Y.Array.toArray() after rollback
- * 2. Complex Operation Sequences - Rollback handles multiple operations correctly
- * 3. Validation Failure Scenarios - Various validation failures trigger proper rollback
- *
- * Context: When validation fails during Valtio→Yjs sync, we rollback the Valtio
- * array by calling yArray.toArray() and reconstructing controllers from Y types.
- * This ensures the Valtio array exactly matches the Y.Array state.
- *
- * Implementation: valtio-bridge.ts:122-132 triggers rollback on validation error
- * controller-helpers.ts:71-87 implements rollbackArrayChanges using yArray.toArray()
+ * 1. The list matches the Y.Array after a rollback
+ * 2. Rollback handles multiple operations correctly
+ * 3. Various validation failures trigger the rollback
  */
 
 import { describe, expect, it } from "vitest";

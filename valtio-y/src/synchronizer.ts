@@ -75,8 +75,9 @@ export function setupSyncListener(
       }
       // Phase 1 target: boundary
       boundaries.add(boundary);
-      // Record array delta by direct target (phase 2)
-      if (isYArrayEvent(event)) {
+      // Record array delta by direct target (phase 2). A list that has no controller yet gets one in
+      // phase 1, and that one starts out with the new content.
+      if (boundary === targetContainer && isYArrayEvent(event)) {
         if (event.changes.delta && event.changes.delta.length > 0) {
           arrayTargetToDelta.set(
             event.target as unknown as Y.Array<unknown>,
